@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BillowGroove · 个人音乐台</title>
+  <link rel="stylesheet" href="player.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 左侧栏：音源导入与树形多级歌单 -->
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <h1>BillowGroove</h1>
+      </div>
+
+      <div class="import-box">
+        <label for="searchInput">导入 B 站音频 / 搜歌</label>
+        <div class="import-row">
+          <input
+            type="text"
+            id="searchInput"
+            placeholder="粘贴 BV 号、视频链接或关键词..."
+          />
+          <button id="importBtn" class="btn-primary">解析</button>
+        </div>
+        <p class="import-hint">支持多 P 合集拆分与单曲直链提取</p>
+      </div>
+
+      <div class="playlist-section">
+        <div class="section-header">
+          <span>我的歌单目录</span>
+          <div class="section-header-btns">
+            <button id="openMultiShuffleBtn" class="btn-icon" title="自选多个歌单或子歌单随机播放">🎲 跨歌单随机</button>
+            <button id="newRootPlaylistBtn" class="btn-icon" title="新建顶级歌单">+ 顶级歌单</button>
+          </div>
+        </div>
+        <ul id="playlistTree" class="playlist-tree"></ul>
+      </div>
+
+      <div class="backup-section">
+        <button id="exportBtn" class="btn-ghost">导出备份/分享歌单</button>
+        <button id="importJsonBtn" class="btn-ghost">导入歌单包</button>
+        <input type="file" id="importJsonInput" accept=".json" hidden />
+      </div>
+    </aside>
+
+    <!-- 中间栏：歌单曲目列表 -->
+    <main class="main-content">
+      <header class="playlist-header">
+        <div class="header-info">
+          <nav id="breadcrumbNav" class="breadcrumb"></nav>
+          <h2 id="currentPlaylistTitle">我喜欢的音乐</h2>
+          <span id="currentPlaylistCount" class="subtitle">0 首歌曲</span>
+        </div>
+
+        <div class="local-search-box" id="localSearchBox">
+          <div class="local-search-input-wrap">
+            <span class="local-search-icon">🔍</span>
+            <input
+              type="text"
+              id="localSearchInput"
+              placeholder="搜歌单、子歌单、歌名或歌手..."
+              autocomplete="off"
+            />
+            <button type="button" id="clearLocalSearchBtn" class="local-search-clear hidden" title="清空搜索">✕</button>
+          </div>
+          <div id="localSearchDropdown" class="local-search-dropdown hidden"></div>
+        </div>
+
+        <div class="header-actions">
+          <button id="newSubPlaylistBtn" class="btn-ghost">+ 新建子歌单</button>
+          <button id="playRecursiveBtn" class="btn-ghost hidden">播放含子歌单</button>
+          <button id="playAllBtn" class="btn-primary">播放当前歌单</button>
+        </div>
+      </header>
+
+      <div class="table-wrapper">
+        <table class="track-table">
+          <thead>
+            <tr>
+              <th style="width: 44px;">#</th>
+              <th>歌曲标题</th>
+              <th style="width: 20%;">歌手 / UP主</th>
+              <th style="width: 105px;">上传时间</th>
+              <th style="width: 68px;">时长</th>
+              <th style="width: 156px;">操作</th>
+            </tr>
+          </thead>
+          <tbody id="trackTableBody"></tbody>
+        </table>
+      </div>
+    </main>
+
+    <!-- 右侧栏：封面舞台与滚动歌词 -->
+    <aside class="lyric-panel">
+      <div class="now-playing-card">
+        <div class="cover-frame">
+          <img
+            id="stageCover"
+            src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Crect width='200' height='200' fill='%23242428'/%3E%3Ctext x='50%25' y='52%25' dominant-baseline='middle' text-anchor='middle' fill='%23666' font-size='16'%3ENo Track%3C/text%3E%3C/svg%3E"
+            alt="专辑封面"
+          />
+        </div>
+        <div id="stageTitle" class="stage-title">未在播放</div>
+        <div id="stageArtist" class="stage-artist">从左侧导入 B 站视频开始听歌</div>
+        <div id="stagePubdate" class="stage-pubdate"></div>
+        <div class="stage-tools">
+          <button id="editTrackBtn" class="btn-ghost btn-sm" disabled>编辑信息 / 歌词</button>
+          <button id="fetchSubBtn" class="btn-ghost btn-sm" disabled>提取 B 站字幕</button>
+        </div>
+      </div>
+
+      <div id="lyricContainer" class="lyric-container">
+        <div class="lyric-empty">暂无歌词，点击上方按钮可导入 .lrc 或提取视频字幕</div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 底部全局播放控制条 -->
+  <footer class="player-bar">
+    <div class="bar-left">
+      <img
+        id="barCover"
+        src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='52' height='52'%3E%3Crect width='52' height='52' fill='%23242428'/%3E%3C/svg%3E"
+        alt="封面"
+      />
+      <div class="bar-meta">
+        <div id="barTitle" class="bar-title">等待播放</div>
+        <div id="barArtist" class="bar-artist">-</div>
+      </div>
+    </div>
+
+    <div class="bar-center">
+      <div class="controls">
+        <button id="modeBtn" class="ctrl-btn" title="播放模式">顺序</button>
+        <button id="shuffleScopeBtn" class="ctrl-btn scope-chip hidden" title="自选多个歌单或子歌单进行随机播放">范围: 当前歌单</button>
+        <button id="prevBtn" class="ctrl-btn" title="上一首">⏮</button>
+        <button id="playPauseBtn" class="ctrl-btn play-main" title="播放/暂停">▶</button>
+        <button id="nextBtn" class="ctrl-btn" title="下一首">⏭</button>
+      </div>
+      <div class="progress-row">
+        <span id="currentTimeText">00:00</span>
+        <input type="range" id="progressBar" min="0" max="100" value="0" step="0.1" />
+        <span id="durationText">00:00</span>
+      </div>
+    </div>
+
+    <div class="bar-right">
+      <button id="autoVolBtn" class="ctrl-btn scope-chip active-scope" title="自动音量均衡：开启（播放未校准歌曲时后台静默测算并记住最佳音量）">均衡:开</button>
+      <button id="muteBtn" class="ctrl-btn" title="静音">🔊</button>
+      <input type="range" id="volumeBar" min="0" max="1" step="0.02" value="0.8" />
+    </div>
+  </footer>
+
+  <!-- 弹窗 1：视频解析与分 P 选择导入 -->
+  <div id="importModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>选择要加入歌单的曲目</h3>
+        <button id="closeImportModal" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-target">
+        <label for="targetPlaylistSelect">添加到目标歌单：</label>
+        <select id="targetPlaylistSelect"></select>
+      </div>
+      <div id="importModalBody" class="modal-body"></div>
+      <div class="modal-footer">
+        <button id="confirmImportBtn" class="btn-primary">确认导入选中曲目</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 2：单曲信息标准化与 LRC 歌词编辑 -->
+  <div id="editModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>标准化歌曲信息与歌词</h3>
+        <button id="closeEditModal" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body form-stack">
+        <label>
+          歌曲名称（已自动清洗杂乱后缀，可手动微调）
+          <input type="text" id="editTitleInput" />
+        </label>
+        <label>
+          歌手 / 艺术家
+          <input type="text" id="editArtistInput" />
+        </label>
+        <label>
+          封面图片链接
+          <input type="text" id="editCoverInput" />
+        </label>
+        <div class="offset-control-group">
+          <div class="lrc-label-row" id="toggleVolumePanelBtn" style="cursor: pointer; user-select: none;" title="点击展开或收起手动音量微调">
+            <span><span id="volumeFoldArrow" style="display: inline-block; width: 14px;">▸</span>单曲音量校准（<strong id="editVolumeValueText">100%</strong> <span id="editVolumeSourceTag" class="offset-hint"></span>）</span>
+            <button type="button" id="recalcVolumeBtn" class="btn-ghost btn-sm">自动测算</button>
+          </div>
+          <div id="editVolumeManualPanel" class="offset-input-row hidden">
+            <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="65">偏响 65%</button>
+            <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="100">标准 100%</button>
+            <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="135">偏轻 135%</button>
+            <input type="range" id="editVolumeInput" min="35" max="140" step="1" value="100" style="flex: 1;" />
+          </div>
+        </div>
+        <div class="offset-control-group">
+          <div class="lrc-label-row">
+            <span>歌词延迟（秒）</span>
+            <span class="offset-hint">正数推迟（歌词比人声快），负数提前（歌词比人声慢）</span>
+          </div>
+          <div class="offset-input-row">
+            <button type="button" class="btn-ghost btn-sm offset-step-btn" data-step="-0.5">-0.5s</button>
+            <button type="button" class="btn-ghost btn-sm offset-step-btn" data-step="-0.1">-0.1s</button>
+            <input type="number" id="editLrcOffsetInput" step="0.1" value="0" />
+            <button type="button" class="btn-ghost btn-sm offset-step-btn" data-step="0.1">+0.1s</button>
+            <button type="button" class="btn-ghost btn-sm offset-step-btn" data-step="0.5">+0.5s</button>
+            <button type="button" id="resetOffsetBtn" class="btn-ghost btn-sm">归零</button>
+          </div>
+        </div>
+        <div class="lrc-label-row">
+          <span>LRC 时间轴歌词</span>
+          <button type="button" id="uploadLrcBtn" class="btn-ghost btn-sm">导入本地 .lrc 文件</button>
+          <input type="file" id="lrcFileInput" accept=".lrc,.txt" hidden />
+        </div>
+        <textarea
+          id="editLrcInput"
+          rows="8"
+          placeholder="[00:00.00] 粘贴标准 LRC 歌词文本..."
+        ></textarea>
+      </div>
+      <div class="modal-footer">
+        <button id="saveEditBtn" class="btn-primary">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 3：自由分配歌曲到多级歌单 -->
+  <div id="assignModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="assignModalTitle">分配到歌单</h3>
+        <button id="closeAssignModal" class="btn-icon">✕</button>
+      </div>
+      <div id="assignModalBody" class="modal-body assign-tree-body"></div>
+      <div class="modal-footer">
+        <button id="saveAssignBtn" class="btn-primary">完成分配</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 4：自选多个歌单或子歌单进行随机播放 -->
+  <div id="multiShuffleModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>自选歌单随机播放</h3>
+        <button id="closeMultiShuffleModal" class="btn-icon">✕</button>
+      </div>
+      <div class="multi-shuffle-toolbar">
+        <label class="cascade-toggle">
+          <input type="checkbox" id="cascadeSubCheck" checked />
+          <span>勾选父歌单时自动包含子歌单</span>
+        </label>
+        <div class="toolbar-btns">
+          <button type="button" id="selectAllShuffleBtn" class="btn-ghost btn-sm">全选</button>
+          <button type="button" id="clearAllShuffleBtn" class="btn-ghost btn-sm">清空</button>
+        </div>
+      </div>
+      <div id="multiShuffleModalBody" class="modal-body assign-tree-body"></div>
+      <div id="multiShuffleSummary" class="multi-shuffle-summary">已选 0 个歌单，共 0 首去重歌曲</div>
+      <div class="modal-footer" style="gap: 8px;">
+        <button id="resetShuffleScopeBtn" class="btn-ghost">恢复默认(仅当前歌单)</button>
+        <button id="startMultiShuffleBtn" class="btn-primary">开始随机播放</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 5：自选歌单 / 子歌单打包导出 -->
+  <div id="exportModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>打包导出 / 分享歌单</h3>
+        <button id="closeExportModal" class="btn-icon">✕</button>
+      </div>
+      <div class="multi-shuffle-toolbar">
+        <label class="cascade-toggle">
+          <input type="checkbox" id="exportCascadeCheck" checked />
+          <span>勾选父歌单时自动包含子歌单</span>
+        </label>
+        <div class="toolbar-btns">
+          <button type="button" id="selectAllExportBtn" class="btn-ghost btn-sm">全选</button>
+          <button type="button" id="clearAllExportBtn" class="btn-ghost btn-sm">清空</button>
+        </div>
+      </div>
+      <div id="exportModalBody" class="modal-body assign-tree-body"></div>
+      <div id="exportSummary" class="multi-shuffle-summary">已选 0 个歌单，共 0 首去重歌曲</div>
+      <div class="modal-footer">
+        <button id="confirmExportBtn" class="btn-primary">导出为 .json 文件</button>
+      </div>
+    </div>
+  </div>
+
+  <audio id="audioPlayer" preload="auto"></audio>
+  <script src="pinyin-index.js"></script>
+  <script src="player.js"></script>
+</body>
+</html>
