@@ -46,8 +46,36 @@ body {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 8px;
   padding: 0 4px;
+}
+
+.brand-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.stats-pill {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.stats-pill:hover {
+  color: var(--accent);
+  border-color: rgba(251, 114, 153, 0.55);
+  background: rgba(251, 114, 153, 0.12);
 }
 
 .brand-dot {
@@ -1293,4 +1321,182 @@ button {
 .offset-step-btn {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
+}
+
+/* 单曲播放次数/时长角标与个人听歌统计看板样式 */
+.track-stat-tag {
+  font-size: 11px;
+  color: #f4a4be;
+  background: rgba(251, 114, 153, 0.12);
+  border: 1px solid rgba(251, 114, 153, 0.24);
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-left: 6px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-modal-card {
+  width: 560px;
+}
+
+.stats-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.stat-card {
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stat-label {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.stat-value {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-sub {
+  font-size: 11px;
+  color: #7d8594;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-rank-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.stats-sort-tabs {
+  display: flex;
+  gap: 6px;
+  background: var(--bg-base);
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.stats-tab-btn {
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+
+.stats-tab-btn.active {
+  background: rgba(251, 114, 153, 0.18);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.stats-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.stats-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stats-rank-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.stats-rank-item.clickable {
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.stats-rank-item.clickable:hover {
+  background: var(--bg-hover);
+  border-color: rgba(251, 114, 153, 0.4);
+}
+
+.stats-rank-num {
+  width: 22px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.stats-rank-num.top3 {
+  color: var(--accent);
+}
+
+.stats-rank-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 5px;
+  object-fit: cover;
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.stats-rank-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.stats-rank-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stats-rank-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stats-rank-metric {
+  font-size: 12px;
+  color: #f4a4be;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-empty {
+  text-align: center;
+  padding: 18px 10px;
+  font-size: 12px;
+  color: #7d8594;
+  background: var(--bg-base);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
 }

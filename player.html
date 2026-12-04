@@ -11,8 +11,11 @@
     <!-- 左侧栏：音源导入与树形多级歌单 -->
     <aside class="sidebar">
       <div class="brand">
-        <span class="brand-dot"></span>
-        <h1>BillowGroove</h1>
+        <div class="brand-left">
+          <span class="brand-dot"></span>
+          <h1>BillowGroove</h1>
+        </div>
+        <button id="openStatsBtn" class="stats-pill" title="点击查看累计听歌时长与个人听歌排行榜">🎧 0.0 小时</button>
       </div>
 
       <div class="import-box">
@@ -206,8 +209,8 @@
         </div>
         <div class="offset-control-group">
           <div class="lrc-label-row">
-            <span>歌词延迟（秒）</span>
-            <span class="offset-hint">正数推迟（歌词比人声快），负数提前（歌词比人声慢）</span>
+            <span>歌词时间偏移（秒，<span class="offset-hint">正数延后，负数提前</span>）</span>
+            <button type="button" id="resetOffsetBtn" class="btn-ghost btn-sm">归零</button>
           </div>
           <div class="offset-input-row">
             <button type="button" class="btn-ghost btn-sm offset-step-btn" data-step="-0.5">-0.5s</button>
@@ -215,7 +218,6 @@
             <input type="number" id="editLrcOffsetInput" step="0.1" value="0" />
             <button type="button" class="btn-ghost btn-sm offset-step-btn" data-step="0.1">+0.1s</button>
             <button type="button" class="btn-ghost btn-sm offset-step-btn" data-step="0.5">+0.5s</button>
-            <button type="button" id="resetOffsetBtn" class="btn-ghost btn-sm">归零</button>
           </div>
         </div>
         <div class="lrc-label-row">
@@ -296,6 +298,58 @@
       <div id="exportSummary" class="multi-shuffle-summary">已选 0 个歌单，共 0 首去重歌曲</div>
       <div class="modal-footer">
         <button id="confirmExportBtn" class="btn-primary">导出为 .json 文件</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 6：个人听歌统计与排行榜看板 -->
+  <div id="statsModal" class="modal hidden">
+    <div class="modal-card stats-modal-card">
+      <div class="modal-header">
+        <h3>个人听歌统计看板</h3>
+        <button id="closeStatsModal" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body stats-modal-body">
+        <div class="stats-summary-grid">
+          <div class="stat-card">
+            <div class="stat-label">累计听歌时长</div>
+            <div id="statTotalHours" class="stat-value">0.0 小时</div>
+            <div id="statTotalMinutes" class="stat-sub">共 0 分钟</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">累计有效播放</div>
+            <div id="statTotalPlays" class="stat-value">0 次</div>
+            <div id="statUniqueTracks" class="stat-sub">听过 0 首歌曲</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">今日收听</div>
+            <div id="statTodayMinutes" class="stat-value">0 分钟</div>
+            <div id="statTodayHours" class="stat-sub">0.00 小时</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">连续听歌</div>
+            <div id="statStreakDays" class="stat-value">0 天</div>
+            <div id="statActiveDays" class="stat-sub">累计活跃 0 天</div>
+          </div>
+        </div>
+
+        <div class="stats-rank-toolbar">
+          <div class="stats-sort-tabs">
+            <button type="button" class="stats-tab-btn active" data-sort="hours">按收听小时排行</button>
+            <button type="button" class="stats-tab-btn" data-sort="plays">按播放次数排行</button>
+          </div>
+          <button type="button" id="createTopPlaylistBtn" class="btn-ghost btn-sm" title="将常听歌曲一键收藏为新歌单">+ 生成常听 Top20 歌单</button>
+        </div>
+
+        <div class="stats-section-title">常听单曲 Top 10（点击可立即播放）</div>
+        <div id="statsTopTracksList" class="stats-rank-list"></div>
+
+        <div class="stats-section-title" style="margin-top: 14px;">常听歌手 / UP主 Top 5</div>
+        <div id="statsTopArtistsList" class="stats-rank-list"></div>
+      </div>
+      <div class="modal-footer" style="justify-content: space-between;">
+        <span class="offset-hint">仅统计实际出声播放时长，数据随歌单包一同备份</span>
+        <button id="doneStatsBtn" class="btn-primary">完成</button>
       </div>
     </div>
   </div>

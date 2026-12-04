@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BillowGroove 个人专属音乐台",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "基于 B 站音源的纯前端本地歌单与歌词同步音乐播放器",
   "permissions": [
     "declarativeNetRequest",

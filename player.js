@@ -24,6 +24,13 @@ function cleanBiliTitle(rawTitle, defaultArtist) {
   };
 }
 
+function getLocalDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 function formatSeconds(sec) {
   if (!Number.isFinite(sec) || sec < 0) return "00:00";
   const m = Math.floor(sec / 60);
@@ -448,13 +455,20 @@ class MusicDB {
 
     const tracks = allTracks.filter((t) => activeTrackIds.has(t.id));
 
+    let listeningStats = null;
+    try {
+      const rawStats = localStorage.getItem("bilimusic_listening_stats");
+      if (rawStats) listeningStats = JSON.parse(rawStats);
+    } catch {}
+
     return JSON.stringify(
       {
         version: 2,
         type: "bilimusic_pack",
         exportedAt: Date.now(),
         playlists,
-        tracks
+        tracks,
+        listeningStats
       },
       null,
       2
@@ -474,10 +488,60 @@ class MusicDB {
       if (!existingTrack) {
         await this.put("tracks", incomingTrack);
         newTracksCount += 1;
-      } else if (!existingTrack.lrcText && incomingTrack.lrcText) {
-        existingTrack.lrcText = incomingTrack.lrcText;
-        await this.put("tracks", existingTrack);
+      } else {
+        let changed = false;
+        if (!existingTrack.lrcText && incomingTrack.lrcText) {
+          existingTrack.lrcText = incomingTrack.lrcText;
+          changed = true;
+        }
+        const incPlays = Number(incomingTrack.playCount) || 0;
+        const curPlays = Number(existingTrack.playCount) || 0;
+        if (incPlays > curPlays) {
+          existingTrack.playCount = incPlays;
+          changed = true;
+        }
+        const incSec = Number(incomingTrack.listenSeconds) || 0;
+        const curSec = Number(existingTrack.listenSeconds) || 0;
+        if (incSec > curSec) {
+          existingTrack.listenSeconds = incSec;
+          changed = true;
+        }
+        if (changed) {
+          await this.put("tracks", existingTrack);
+        }
       }
+    }
+
+    if (data.listeningStats && typeof data.listeningStats === "object") {
+      try {
+        const rawCur = localStorage.getItem("bilimusic_listening_stats");
+        const curStats = rawCur
+          ? JSON.parse(rawCur)
+          : { totalSeconds: 0, totalPlays: 0, dailySeconds: {}, firstUsedAt: Date.now() };
+        const incStats = data.listeningStats;
+
+        curStats.totalSeconds = Math.max(
+          Number(curStats.totalSeconds) || 0,
+          Number(incStats.totalSeconds) || 0
+        );
+        curStats.totalPlays = Math.max(
+          Number(curStats.totalPlays) || 0,
+          Number(incStats.totalPlays) || 0
+        );
+        if (incStats.firstUsedAt && (!curStats.firstUsedAt || incStats.firstUsedAt < curStats.firstUsedAt)) {
+          curStats.firstUsedAt = incStats.firstUsedAt;
+        }
+        curStats.dailySeconds = curStats.dailySeconds || {};
+        if (incStats.dailySeconds && typeof incStats.dailySeconds === "object") {
+          for (const [dayKey, secVal] of Object.entries(incStats.dailySeconds)) {
+            curStats.dailySeconds[dayKey] = Math.max(
+              Number(curStats.dailySeconds[dayKey]) || 0,
+              Number(secVal) || 0
+            );
+          }
+        }
+        localStorage.setItem("bilimusic_listening_stats", JSON.stringify(curStats));
+      } catch {}
     }
 
     const existingPlaylists = await this.getAll("playlists");
@@ -863,6 +927,15 @@ class App {
     const savedScope = JSON.parse(localStorage.getItem("bilimusic_multi_shuffle_ids") || "[]");
     this.multiShufflePlaylistIds = new Set(Array.isArray(savedScope) ? savedScope : []);
 
+    this.listeningStats = this.loadListeningStats();
+    this.statsSortMode = "hours"; // hours | plays
+    this.lastPlayTickTime = null;
+    this.pendingGlobalSeconds = 0;
+    this.pendingTrackSeconds = 0;
+    this.sessionTrackId = null;
+    this.sessionListenedSeconds = 0;
+    this.sessionCountedPlay = false;
+
     this.autoVolumeEnabled = localStorage.getItem("bilimusic_auto_volume") !== "false";
     this.calibratingTrackIds = new Set();
     this.calibrationAbortController = null;
@@ -893,6 +966,7 @@ class App {
     await this.reloadData();
     this.bindEvents();
     this.setupMediaSession();
+    this.updateListeningStatsUI();
     this.updateAutoVolumeUI();
     this.updatePlayModeUI();
     this.renderPlaylistTree();
@@ -1393,6 +1467,15 @@ class App {
 
       const titleCell = tr.querySelector(".track-title-cell");
       titleCell.querySelector("span").textContent = track.title;
+      const statInfo = this.formatTrackStatBadge(track);
+      if (statInfo) {
+        const statBadge = document.createElement("span");
+        statBadge.className = "track-stat-tag";
+        statBadge.title = statInfo.tooltip;
+        statBadge.textContent = statInfo.label;
+        titleCell.appendChild(statBadge);
+      }
+
       const trackVol = Number(track.volumeGain);
       if (Number.isFinite(trackVol) && trackVol !== 100) {
         const volBadge = document.createElement("span");
@@ -1842,6 +1925,10 @@ class App {
       } else {
         const track = item.track;
         const isPlaying = this.currentTrack?.id === track.id;
+        const statInfo = this.formatTrackStatBadge(track);
+        const statHint = statInfo
+          ? `<span class="track-stat-tag" title="${escapeHtml(statInfo.tooltip)}">${escapeHtml(statInfo.label)}</span>`
+          : "";
         const plHint =
           item.playlistNames.length > 0
             ? `<span class="search-pl-tag">${escapeHtml(item.playlistNames[0])}${item.playlistNames.length > 1 ? ` +${item.playlistNames.length - 1}` : ""}</span>`
@@ -1854,6 +1941,7 @@ class App {
             <div class="track-title-cell">
               <img class="track-thumb" src="${track.coverUrl}" alt="" />
               <span>${this.highlightMatch(track.title, q)}</span>
+              ${statHint}
               ${plHint}
             </div>
           </td>
@@ -1934,6 +2022,12 @@ class App {
 
   async playTrack(track) {
     if (!track) return;
+    await this.flushListeningProgress(true);
+    this.sessionTrackId = track.id;
+    this.sessionListenedSeconds = 0;
+    this.sessionCountedPlay = false;
+    this.lastPlayTickTime = null;
+
     const requestId = ++this.playRequestId;
 
     this.audio.pause();
@@ -2896,6 +2990,348 @@ class App {
     document.getElementById("editModal").classList.remove("hidden");
   }
 
+  /* 累计听歌时长与单曲播放次数追踪引擎 */
+  loadListeningStats() {
+    try {
+      const raw = localStorage.getItem("bilimusic_listening_stats");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          totalSeconds: Number(parsed.totalSeconds) || 0,
+          totalPlays: Number(parsed.totalPlays) || 0,
+          dailySeconds:
+            parsed.dailySeconds && typeof parsed.dailySeconds === "object"
+              ? parsed.dailySeconds
+              : {},
+          firstUsedAt: Number(parsed.firstUsedAt) || Date.now()
+        };
+      }
+    } catch {}
+    return {
+      totalSeconds: 0,
+      totalPlays: 0,
+      dailySeconds: {},
+      firstUsedAt: Date.now()
+    };
+  }
+
+  saveListeningStats() {
+    try {
+      localStorage.setItem("bilimusic_listening_stats", JSON.stringify(this.listeningStats));
+    } catch {}
+  }
+
+  formatHoursCompact(seconds) {
+    const sec = Math.max(0, Number(seconds) || 0);
+    const hours = sec / 3600;
+    if (hours >= 100) return `${hours.toFixed(0)} 小时`;
+    return `${hours.toFixed(1)} 小时`;
+  }
+
+  formatTrackStatBadge(track) {
+    if (!track) return null;
+    const count = Math.max(0, Math.floor(Number(track.playCount) || 0));
+    const sec = Math.max(0, Number(track.listenSeconds) || 0);
+    if (count <= 0 && sec < 60) return null;
+
+    const hours = sec / 3600;
+    const mins = Math.max(1, Math.round(sec / 60));
+    let label = "";
+    if (hours >= 0.1) {
+      label = count > 0 ? `${count}次 · ${hours.toFixed(1)}h` : `${hours.toFixed(1)}h`;
+    } else if (count > 0) {
+      label = `${count}次`;
+    } else {
+      label = `${mins}分钟`;
+    }
+
+    const durationText = hours >= 0.1 ? `${hours.toFixed(2)} 小时（${mins} 分钟）` : `${mins} 分钟`;
+    const tooltip = `有效播放 ${count} 次 · 累计收听 ${durationText}`;
+    return { label, tooltip };
+  }
+
+  updateListeningStatsUI() {
+    const btn = document.getElementById("openStatsBtn");
+    if (!btn) return;
+    const totalSec = (Number(this.listeningStats.totalSeconds) || 0) + this.pendingGlobalSeconds;
+    btn.textContent = `🎧 ${this.formatHoursCompact(totalSec)}`;
+  }
+
+  async flushListeningProgress(forceDbWrite = false) {
+    const todayKey = getLocalDateKey();
+
+    if (this.pendingGlobalSeconds > 0) {
+      const addGlobal = this.pendingGlobalSeconds;
+      this.pendingGlobalSeconds = 0;
+      this.listeningStats.totalSeconds = (Number(this.listeningStats.totalSeconds) || 0) + addGlobal;
+      this.listeningStats.dailySeconds[todayKey] =
+        (Number(this.listeningStats.dailySeconds[todayKey]) || 0) + addGlobal;
+      this.saveListeningStats();
+      this.updateListeningStatsUI();
+    }
+
+    if (this.pendingTrackSeconds > 0 && this.sessionTrackId) {
+      const targetTrack =
+        this.tracksMap.get(this.sessionTrackId) ||
+        (this.currentTrack?.id === this.sessionTrackId ? this.currentTrack : null);
+      if (targetTrack) {
+        const addTrack = this.pendingTrackSeconds;
+        this.pendingTrackSeconds = 0;
+        targetTrack.listenSeconds = (Number(targetTrack.listenSeconds) || 0) + addTrack;
+        if (forceDbWrite) {
+          try {
+            await this.db.put("tracks", targetTrack);
+          } catch {}
+        }
+      } else {
+        this.pendingTrackSeconds = 0;
+      }
+    }
+  }
+
+  async handlePlaybackTimeTick() {
+    if (
+      this.audio.paused ||
+      this.audio.muted ||
+      this.audio.volume <= 0 ||
+      !this.currentTrack
+    ) {
+      this.lastPlayTickTime = null;
+      return;
+    }
+
+    const now = performance.now();
+    if (this.lastPlayTickTime === null) {
+      this.lastPlayTickTime = now;
+      return;
+    }
+
+    const deltaSec = (now - this.lastPlayTickTime) / 1000;
+    this.lastPlayTickTime = now;
+
+    if (deltaSec <= 0) return;
+    const safeDelta = Math.min(deltaSec, 15);
+
+    this.pendingGlobalSeconds += safeDelta;
+    this.pendingTrackSeconds += safeDelta;
+    this.sessionListenedSeconds += safeDelta;
+
+    if (!this.sessionCountedPlay && this.sessionTrackId === this.currentTrack.id) {
+      const dur = Number(this.audio.duration) || Number(this.currentTrack.duration) || 0;
+      const threshold = dur > 0 ? Math.min(30, Math.max(8, dur * 0.5)) : 20;
+
+      if (this.sessionListenedSeconds >= threshold) {
+        this.sessionCountedPlay = true;
+        this.listeningStats.totalPlays = (Number(this.listeningStats.totalPlays) || 0) + 1;
+        this.currentTrack.playCount = (Number(this.currentTrack.playCount) || 0) + 1;
+        this.currentTrack.lastPlayedAt = Date.now();
+        this.tracksMap.set(this.currentTrack.id, this.currentTrack);
+
+        await this.flushListeningProgress(true);
+        this.renderCurrentPlaylist();
+        return;
+      }
+    }
+
+    if (this.pendingGlobalSeconds >= 5 || this.pendingTrackSeconds >= 5) {
+      await this.flushListeningProgress(true);
+      if (!document.getElementById("statsModal")?.classList.contains("hidden")) {
+        this.renderStatsModal();
+      }
+    } else {
+      this.updateListeningStatsUI();
+    }
+  }
+
+  computeListeningStreak() {
+    const daily = this.listeningStats.dailySeconds || {};
+    const activeDayKeys = Object.keys(daily).filter((k) => (Number(daily[k]) || 0) >= 60);
+    const activeSet = new Set(activeDayKeys);
+
+    const today = new Date();
+    const todayKey = getLocalDateKey(today);
+    const yesterday = new Date(today.getTime() - 86400000);
+    const yesterdayKey = getLocalDateKey(yesterday);
+
+    let streak = 0;
+    let cursor = null;
+    if (activeSet.has(todayKey)) {
+      cursor = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    } else if (activeSet.has(yesterdayKey)) {
+      cursor = new Date(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate());
+    }
+
+    while (cursor && activeSet.has(getLocalDateKey(cursor))) {
+      streak += 1;
+      cursor = new Date(cursor.getTime() - 86400000);
+    }
+
+    return {
+      streakDays: streak,
+      activeDays: activeDayKeys.length
+    };
+  }
+
+  openStatsModal() {
+    this.listeningStats = this.loadListeningStats();
+    this.renderStatsModal();
+    document.getElementById("statsModal").classList.remove("hidden");
+  }
+
+  renderStatsModal() {
+    const totalSec = (Number(this.listeningStats.totalSeconds) || 0) + this.pendingGlobalSeconds;
+    const totalHours = totalSec / 3600;
+    const totalMins = Math.round(totalSec / 60);
+    const totalPlays = Number(this.listeningStats.totalPlays) || 0;
+
+    const todayKey = getLocalDateKey();
+    const todaySec =
+      (Number(this.listeningStats.dailySeconds?.[todayKey]) || 0) + this.pendingGlobalSeconds;
+    const todayMins = Math.round(todaySec / 60);
+    const todayHours = todaySec / 3600;
+
+    const allTracks = [...this.tracksMap.values()];
+    const listenedTracks = allTracks.filter(
+      (t) => (Number(t.playCount) || 0) > 0 || (Number(t.listenSeconds) || 0) > 0
+    );
+
+    const { streakDays, activeDays } = this.computeListeningStreak();
+
+    document.getElementById("statTotalHours").textContent = `${totalHours.toFixed(1)} 小时`;
+    document.getElementById("statTotalMinutes").textContent = `共 ${totalMins} 分钟`;
+    document.getElementById("statTotalPlays").textContent = `${totalPlays} 次`;
+    document.getElementById("statUniqueTracks").textContent = `听过 ${listenedTracks.length} 首歌曲`;
+    document.getElementById("statTodayMinutes").textContent = `${todayMins} 分钟`;
+    document.getElementById("statTodayHours").textContent = `${todayHours.toFixed(2)} 小时`;
+    document.getElementById("statStreakDays").textContent = `${streakDays} 天`;
+    document.getElementById("statActiveDays").textContent = `累计活跃 ${activeDays} 天`;
+
+    document.querySelectorAll(".stats-tab-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.sort === this.statsSortMode);
+    });
+
+    const sortedTracks = [...listenedTracks]
+      .sort((a, b) => {
+        if (this.statsSortMode === "plays") {
+          const diff = (Number(b.playCount) || 0) - (Number(a.playCount) || 0);
+          return diff !== 0 ? diff : (Number(b.listenSeconds) || 0) - (Number(a.listenSeconds) || 0);
+        }
+        const diff = (Number(b.listenSeconds) || 0) - (Number(a.listenSeconds) || 0);
+        return diff !== 0 ? diff : (Number(b.playCount) || 0) - (Number(a.playCount) || 0);
+      })
+      .slice(0, 10);
+
+    const tracksListEl = document.getElementById("statsTopTracksList");
+    tracksListEl.innerHTML = "";
+    if (sortedTracks.length === 0) {
+      tracksListEl.innerHTML = `<div class="stats-empty">还没有听歌记录，开始播放音乐后这里会自动生成榜单</div>`;
+    } else {
+      sortedTracks.forEach((t, idx) => {
+        const sec = Number(t.listenSeconds) || 0;
+        const count = Number(t.playCount) || 0;
+        const hours = sec / 3600;
+        const timeStr = hours >= 0.1 ? `${hours.toFixed(1)} 小时` : `${Math.max(1, Math.round(sec / 60))} 分钟`;
+
+        const row = document.createElement("div");
+        row.className = "stats-rank-item clickable";
+        row.innerHTML = `
+          <span class="stats-rank-num ${idx < 3 ? "top3" : ""}">${idx + 1}</span>
+          <img class="stats-rank-thumb" src="${t.coverUrl}" alt="" />
+          <div class="stats-rank-meta">
+            <div class="stats-rank-title">${escapeHtml(t.title)}</div>
+            <div class="stats-rank-sub">${escapeHtml(t.artist)}</div>
+          </div>
+          <span class="stats-rank-metric">${timeStr} · ${count} 次</span>
+        `;
+        row.addEventListener("click", () => {
+          document.getElementById("statsModal").classList.add("hidden");
+          this.playFromSearchResults(t, sortedTracks);
+        });
+        tracksListEl.appendChild(row);
+      });
+    }
+
+    const artistMap = new Map();
+    for (const t of listenedTracks) {
+      const name = (t.artist || "未知歌手").trim();
+      if (!artistMap.has(name)) {
+        artistMap.set(name, { artist: name, seconds: 0, plays: 0, trackCount: 0 });
+      }
+      const entry = artistMap.get(name);
+      entry.seconds += Number(t.listenSeconds) || 0;
+      entry.plays += Number(t.playCount) || 0;
+      entry.trackCount += 1;
+    }
+
+    const sortedArtists = [...artistMap.values()]
+      .sort((a, b) => {
+        if (this.statsSortMode === "plays") {
+          return b.plays !== a.plays ? b.plays - a.plays : b.seconds - a.seconds;
+        }
+        return b.seconds !== a.seconds ? b.seconds - a.seconds : b.plays - a.plays;
+      })
+      .slice(0, 5);
+
+    const artistsListEl = document.getElementById("statsTopArtistsList");
+    artistsListEl.innerHTML = "";
+    if (sortedArtists.length === 0) {
+      artistsListEl.innerHTML = `<div class="stats-empty">暂无常听歌手数据</div>`;
+    } else {
+      sortedArtists.forEach((a, idx) => {
+        const hours = a.seconds / 3600;
+        const timeStr = hours >= 0.1 ? `${hours.toFixed(1)} 小时` : `${Math.max(1, Math.round(a.seconds / 60))} 分钟`;
+        const row = document.createElement("div");
+        row.className = "stats-rank-item";
+        row.innerHTML = `
+          <span class="stats-rank-num ${idx < 3 ? "top3" : ""}">${idx + 1}</span>
+          <div class="stats-rank-meta">
+            <div class="stats-rank-title">${escapeHtml(a.artist)}</div>
+            <div class="stats-rank-sub">听过 ${a.trackCount} 首作品</div>
+          </div>
+          <span class="stats-rank-metric">${timeStr} · ${a.plays} 次</span>
+        `;
+        artistsListEl.appendChild(row);
+      });
+    }
+  }
+
+  async createTopTracksPlaylist() {
+    const allTracks = [...this.tracksMap.values()].filter(
+      (t) => (Number(t.playCount) || 0) > 0 || (Number(t.listenSeconds) || 0) > 0
+    );
+    if (allTracks.length === 0) {
+      alert("还没有足够的听歌记录，多听几首歌再来生成吧！");
+      return;
+    }
+
+    const top20 = allTracks
+      .sort((a, b) => {
+        if (this.statsSortMode === "plays") {
+          return (Number(b.playCount) || 0) - (Number(a.playCount) || 0);
+        }
+        return (Number(b.listenSeconds) || 0) - (Number(a.listenSeconds) || 0);
+      })
+      .slice(0, 20);
+
+    const dateTag = getLocalDateKey().slice(5);
+    const newPl = {
+      id: `pl_top_${Date.now()}`,
+      name: `我的常听 Top ${top20.length} (${dateTag})`,
+      parentId: null,
+      order: this.getChildren(null).length,
+      createdAt: Date.now(),
+      trackIds: top20.map((t) => t.id)
+    };
+
+    await this.db.put("playlists", newPl);
+    await this.reloadData();
+    this.activePlaylistId = newPl.id;
+    this.renderPlaylistTree();
+    this.renderCurrentPlaylist();
+    document.getElementById("statsModal").classList.add("hidden");
+    alert(`已为你创建歌单「${newPl.name}」，共收录 ${top20.length} 首常听歌曲！`);
+  }
+
   async saveTrackEdit() {
     if (!this.editingTrack) return;
     this.editingTrack.title = document.getElementById("editTitleInput").value.trim() || this.editingTrack.title;
@@ -3085,9 +3521,23 @@ class App {
       }
     });
     
-    this.audio.addEventListener("play", () => (playPauseBtn.textContent = "⏸"));
-    this.audio.addEventListener("pause", () => (playPauseBtn.textContent = "▶"));
-    this.audio.addEventListener("ended", () => this.playNext(false));
+    this.audio.addEventListener("play", () => {
+      playPauseBtn.textContent = "⏸";
+      this.lastPlayTickTime = performance.now();
+    });
+    this.audio.addEventListener("pause", () => {
+      playPauseBtn.textContent = "▶";
+      this.lastPlayTickTime = null;
+      this.flushListeningProgress(true);
+    });
+    this.audio.addEventListener("ended", () => {
+      this.lastPlayTickTime = null;
+      this.flushListeningProgress(true);
+      this.playNext(false);
+    });
+    window.addEventListener("beforeunload", () => {
+      this.flushListeningProgress(false);
+    });
     document.getElementById("nextBtn").addEventListener("click", () => this.playNext(true));
     document.getElementById("prevBtn").addEventListener("click", () => this.playPrev());
 
@@ -3128,6 +3578,7 @@ class App {
         progressBar.value = (cur / dur) * 100;
       }
       this.lyricEngine.sync(cur);
+      this.handlePlaybackTimeTick();
     });
 
     progressBar.addEventListener("input", () => {
@@ -3232,6 +3683,23 @@ class App {
       });
     }
     
+    document.getElementById("openStatsBtn")?.addEventListener("click", () => this.openStatsModal());
+    document.getElementById("closeStatsModal")?.addEventListener("click", () => {
+      document.getElementById("statsModal").classList.add("hidden");
+    });
+    document.getElementById("doneStatsBtn")?.addEventListener("click", () => {
+      document.getElementById("statsModal").classList.add("hidden");
+    });
+    document.querySelectorAll(".stats-tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.statsSortMode = btn.dataset.sort === "plays" ? "plays" : "hours";
+        this.renderStatsModal();
+      });
+    });
+    document.getElementById("createTopPlaylistBtn")?.addEventListener("click", () => {
+      this.createTopTracksPlaylist();
+    });
+
     const recalcVolumeBtn = document.getElementById("recalcVolumeBtn");
     if (recalcVolumeBtn) {
       recalcVolumeBtn.addEventListener("click", async () => {
