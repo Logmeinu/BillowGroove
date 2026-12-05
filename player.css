@@ -1323,17 +1323,37 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-/* 单曲播放次数/时长角标与个人听歌统计看板样式 */
-.track-stat-tag {
+/* 详情/编辑弹窗内的单曲收听统计栏与个人听歌统计看板样式 */
+.edit-track-stats-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+
+.edit-stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.edit-stat-label {
   font-size: 11px;
-  color: #f4a4be;
-  background: rgba(251, 114, 153, 0.12);
-  border: 1px solid rgba(251, 114, 153, 0.24);
-  padding: 1px 6px;
-  border-radius: 4px;
-  margin-left: 6px;
-  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.edit-stat-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stats-modal-card {
@@ -1499,4 +1519,196 @@ button {
   background: var(--bg-base);
   border: 1px dashed var(--border);
   border-radius: 8px;
+}
+
+/* =========================================================
+   三栏自由拖拽伸缩与完全折叠样式
+   ========================================================= */
+.app-shell {
+  grid-template-columns:
+    var(--left-sidebar-width, clamp(175px, 20vw, 280px))
+    5px
+    minmax(0, 1fr)
+    5px
+    var(--right-panel-width, clamp(190px, 24vw, 340px));
+}
+
+.app-shell > .sidebar,
+.app-shell > .main-content,
+.app-shell > .lyric-panel {
+  min-width: 0;
+}
+
+/* 主区底部保留左右滚动条；标题与搜索框并列固定在可见宽度内，滑动列表时不跑偏 */
+.app-shell > .main-content {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.app-shell > .main-content::-webkit-scrollbar {
+  height: 7px;
+}
+
+.app-shell > .main-content::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.app-shell > .main-content::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.main-content > .playlist-header {
+  position: sticky;
+  left: 0;
+  z-index: 6;
+  width: 100%;
+  max-width: 100%;
+  background: var(--bg-base);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  min-width: 0;
+}
+
+.main-content .playlist-header .header-info {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 135px);
+}
+
+.main-content .playlist-header h2 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.main-content .playlist-header .subtitle,
+.main-content .playlist-header .breadcrumb,
+.main-content .playlist-header .crumb-item,
+.main-content .playlist-header .header-actions,
+.main-content .playlist-header .header-actions button {
+  white-space: nowrap;
+}
+
+.main-content .playlist-header .local-search-box {
+  flex: 1 1 110px;
+  min-width: 110px;
+  max-width: 260px;
+  margin-left: 0;
+}
+
+.main-content .playlist-header .local-search-dropdown {
+  width: max(100%, min(320px, 75vw));
+  left: 0;
+  right: auto;
+}
+
+.main-content .playlist-header .header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* 歌曲表格保持充足宽度与单行排版，超出主区时通过底部滚动条左右查看 */
+.main-content > .table-wrapper {
+  width: max(100%, 740px);
+  min-width: 740px;
+}
+
+.main-content .track-table {
+  width: 100%;
+  min-width: 740px;
+}
+
+.main-content .track-table th,
+.main-content .track-table td,
+.main-content .track-table .track-title-cell,
+.main-content .track-table .track-title-cell > span:first-of-type,
+.main-content .track-table .row-actions,
+.main-content .track-table .row-actions button {
+  white-space: nowrap;
+}
+
+.main-content .track-table .row-actions button {
+  flex-shrink: 0;
+}
+
+.app-shell > .sidebar,
+.app-shell > .lyric-panel {
+  overflow: hidden;
+}
+
+.panel-splitter {
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+  z-index: 20;
+  touch-action: none;
+  transition: background 0.15s;
+}
+
+/* 扩大左右隐形抓取热区，避免 5px 细线难点中 */
+.panel-splitter::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  right: -3px;
+}
+
+.panel-splitter::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 1px;
+  width: 3px;
+  height: 36px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s;
+}
+
+.panel-splitter:hover,
+.panel-splitter.dragging {
+  background: rgba(251, 114, 153, 0.22);
+}
+
+.panel-splitter:hover::after,
+.panel-splitter.dragging::after {
+  opacity: 1;
+  background: var(--accent);
+}
+
+.panel-collapsed {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  border-left: none !important;
+  border-right: none !important;
+  overflow: hidden !important;
+}
+
+body.is-resizing-panels,
+body.is-resizing-panels * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+@media (max-width: 720px) {
+  .app-shell {
+    grid-template-columns: clamp(150px, 36vw, 210px) minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+  }
+
+  .panel-splitter {
+    display: none;
+  }
 }

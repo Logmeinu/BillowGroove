@@ -49,6 +49,8 @@
       </div>
     </aside>
 
+    <div id="leftSplitter" class="panel-splitter" title="左右拖拽调整左侧栏宽度（双击恢复默认）"></div>
+
     <!-- 中间栏：歌单曲目列表 -->
     <main class="main-content">
       <header class="playlist-header">
@@ -95,6 +97,8 @@
         </table>
       </div>
     </main>
+
+    <div id="rightSplitter" class="panel-splitter" title="左右拖拽调整右侧栏宽度（双击恢复默认）"></div>
 
     <!-- 右侧栏：封面舞台与滚动歌词 -->
     <aside class="lyric-panel">
@@ -175,14 +179,28 @@
     </div>
   </div>
 
-  <!-- 弹窗 2：单曲信息标准化与 LRC 歌词编辑 -->
+  <!-- 弹窗 2：单曲详情与 LRC 歌词编辑 -->
   <div id="editModal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>标准化歌曲信息与歌词</h3>
+        <h3>歌曲详情与信息编辑</h3>
         <button id="closeEditModal" class="btn-icon">✕</button>
       </div>
       <div class="modal-body form-stack">
+        <div id="editTrackStatsBar" class="edit-track-stats-bar">
+          <div class="edit-stat-item">
+            <span class="edit-stat-label">有效播放</span>
+            <strong id="editStatPlayCount" class="edit-stat-val">0 次</strong>
+          </div>
+          <div class="edit-stat-item">
+            <span class="edit-stat-label">累计收听</span>
+            <strong id="editStatListenTime" class="edit-stat-val">0 分钟</strong>
+          </div>
+          <div class="edit-stat-item">
+            <span class="edit-stat-label">音源 BV 号</span>
+            <strong id="editStatBvid" class="edit-stat-val">-</strong>
+          </div>
+        </div>
         <label>
           歌曲名称（已自动清洗杂乱后缀，可手动微调）
           <input type="text" id="editTitleInput" />
@@ -196,15 +214,20 @@
           <input type="text" id="editCoverInput" />
         </label>
         <div class="offset-control-group">
-          <div class="lrc-label-row" id="toggleVolumePanelBtn" style="cursor: pointer; user-select: none;" title="点击展开或收起手动音量微调">
-            <span><span id="volumeFoldArrow" style="display: inline-block; width: 14px;">▸</span>单曲音量校准（<strong id="editVolumeValueText">100%</strong> <span id="editVolumeSourceTag" class="offset-hint"></span>）</span>
-            <button type="button" id="recalcVolumeBtn" class="btn-ghost btn-sm">自动测算</button>
+          <div class="lrc-label-row" id="toggleVolumePanelBtn" style="cursor: pointer; user-select: none;" title="点击展开或收起单曲音量设置">
+            <span><span id="volumeFoldArrow" style="display: inline-block; width: 14px;">▸</span>单曲音量校准</span>
           </div>
-          <div id="editVolumeManualPanel" class="offset-input-row hidden">
-            <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="65">偏响 65%</button>
-            <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="100">标准 100%</button>
-            <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="135">偏轻 135%</button>
-            <input type="range" id="editVolumeInput" min="35" max="140" step="1" value="100" style="flex: 1;" />
+          <div id="editVolumeManualPanel" class="offset-control-group hidden" style="padding-left: 14px;">
+            <div class="lrc-label-row">
+              <span>当前音量：<strong id="editVolumeValueText">100%</strong> <span id="editVolumeSourceTag" class="offset-hint"></span></span>
+              <button type="button" id="recalcVolumeBtn" class="btn-ghost btn-sm">自动测算</button>
+            </div>
+            <div class="offset-input-row">
+              <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="65">偏响 65%</button>
+              <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="100">标准 100%</button>
+              <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="135">偏轻 135%</button>
+              <input type="range" id="editVolumeInput" min="35" max="140" step="1" value="100" style="flex: 1;" />
+            </div>
           </div>
         </div>
         <div class="offset-control-group">

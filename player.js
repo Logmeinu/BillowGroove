@@ -1467,24 +1467,6 @@ class App {
 
       const titleCell = tr.querySelector(".track-title-cell");
       titleCell.querySelector("span").textContent = track.title;
-      const statInfo = this.formatTrackStatBadge(track);
-      if (statInfo) {
-        const statBadge = document.createElement("span");
-        statBadge.className = "track-stat-tag";
-        statBadge.title = statInfo.tooltip;
-        statBadge.textContent = statInfo.label;
-        titleCell.appendChild(statBadge);
-      }
-
-      const trackVol = Number(track.volumeGain);
-      if (Number.isFinite(trackVol) && trackVol !== 100) {
-        const volBadge = document.createElement("span");
-        volBadge.className = "search-pl-tag";
-        const srcText = track.volumeSource === "manual" ? "手动音量校准" : "自动响度校准";
-        volBadge.title = `${srcText}${Number.isFinite(track.measuredLufs) ? ` (${track.measuredLufs} dBFS)` : ""}`;
-        volBadge.textContent = `音量 ${trackVol}%`;
-        titleCell.appendChild(volBadge);
-      }
       tr.children[2].textContent = track.artist;
 
       tr.addEventListener("click", (e) => {
@@ -1925,10 +1907,6 @@ class App {
       } else {
         const track = item.track;
         const isPlaying = this.currentTrack?.id === track.id;
-        const statInfo = this.formatTrackStatBadge(track);
-        const statHint = statInfo
-          ? `<span class="track-stat-tag" title="${escapeHtml(statInfo.tooltip)}">${escapeHtml(statInfo.label)}</span>`
-          : "";
         const plHint =
           item.playlistNames.length > 0
             ? `<span class="search-pl-tag">${escapeHtml(item.playlistNames[0])}${item.playlistNames.length > 1 ? ` +${item.playlistNames.length - 1}` : ""}</span>`
@@ -1941,7 +1919,6 @@ class App {
             <div class="track-title-cell">
               <img class="track-thumb" src="${track.coverUrl}" alt="" />
               <span>${this.highlightMatch(track.title, q)}</span>
-              ${statHint}
               ${plHint}
             </div>
           </td>
@@ -3128,7 +3105,6 @@ class App {
         this.tracksMap.set(this.currentTrack.id, this.currentTrack);
 
         await this.flushListeningProgress(true);
-        this.renderCurrentPlaylist();
         return;
       }
     }
@@ -3385,7 +3361,219 @@ class App {
     });
   }
 
+  initPanelResizers() {
+    const shell = document.querySelector(".app-shell");
+    const sidebar = shell?.querySelector(".sidebar");
+    const mainContent = shell?.querySelector(".main-content");
+    const lyricPanel = shell?.querySelector(".lyric-panel");
+    const leftSplitter = document.getElementById("leftSplitter");
+    const rightSplitter = document.getElementById("rightSplitter");
+
+    if (!shell || !sidebar || !mainContent || !lyricPanel || !leftSplitter || !rightSplitter) {
+      return;
+    }
+
+    let leftRatio = null;
+    let rightRatio = null;
+
+    try {
+      const saved = JSON.parse(localStorage.getItem("bilimusic_panel_ratios") || "null");
+      if (saved && typeof saved === "object") {
+        if (typeof saved.left === "number" && saved.left >= 0 && saved.left <= 1) {
+          leftRatio = saved.left;
+        }
+        if (typeof saved.right === "number" && saved.right >= 0 && saved.right <= 1) {
+          rightRatio = saved.right;
+        }
+      }
+    } catch {}
+
+    const getSplitterSpace = () =>
+      (leftSplitter.offsetWidth || 5) + (rightSplitter.offsetWidth || 5);
+
+    const getDefaultWidths = () => {
+      const prevL = shell.style.getPropertyValue("--left-sidebar-width");
+      const prevR = shell.style.getPropertyValue("--right-panel-width");
+      const prevLCol = sidebar.classList.contains("panel-collapsed");
+      const prevRCol = lyricPanel.classList.contains("panel-collapsed");
+
+      shell.style.removeProperty("--left-sidebar-width");
+      shell.style.removeProperty("--right-panel-width");
+      sidebar.classList.remove("panel-collapsed");
+      lyricPanel.classList.remove("panel-collapsed");
+
+      const defaultL = Math.round(sidebar.getBoundingClientRect().width);
+      const defaultR = Math.round(lyricPanel.getBoundingClientRect().width);
+
+      if (prevL) shell.style.setProperty("--left-sidebar-width", prevL);
+      if (prevR) shell.style.setProperty("--right-panel-width", prevR);
+      sidebar.classList.toggle("panel-collapsed", prevLCol);
+      lyricPanel.classList.toggle("panel-collapsed", prevRCol);
+
+      return { defaultL, defaultR };
+    };
+
+    const applyPanelWidths = (persist = false) => {
+      if (window.innerWidth <= 720) {
+        shell.style.removeProperty("--left-sidebar-width");
+        shell.style.removeProperty("--right-panel-width");
+        sidebar.classList.remove("panel-collapsed");
+        mainContent.classList.remove("panel-collapsed");
+        lyricPanel.classList.remove("panel-collapsed");
+        return;
+      }
+
+      const shellWidth = shell.getBoundingClientRect().width;
+      const avail = Math.max(0, shellWidth - getSplitterSpace());
+
+      let leftPx = null;
+      let rightPx = null;
+
+      if (leftRatio !== null && rightRatio !== null) {
+        leftPx = Math.round(avail * leftRatio);
+        if (Math.abs(1 - leftRatio - rightRatio) < 0.001) {
+          rightPx = Math.max(0, avail - leftPx);
+        } else {
+          rightPx = Math.min(Math.max(0, avail - leftPx), Math.round(avail * rightRatio));
+        }
+      } else if (leftRatio !== null) {
+        const curRight = lyricPanel.getBoundingClientRect().width;
+        leftPx = Math.min(Math.max(0, avail - curRight), Math.round(avail * leftRatio));
+      } else if (rightRatio !== null) {
+        const curLeft = sidebar.getBoundingClientRect().width;
+        rightPx = Math.min(Math.max(0, avail - curLeft), Math.round(avail * rightRatio));
+      }
+
+      if (leftPx !== null) {
+        shell.style.setProperty("--left-sidebar-width", `${leftPx}px`);
+      } else {
+        shell.style.removeProperty("--left-sidebar-width");
+      }
+
+      if (rightPx !== null) {
+        shell.style.setProperty("--right-panel-width", `${rightPx}px`);
+      } else {
+        shell.style.removeProperty("--right-panel-width");
+      }
+
+      sidebar.classList.toggle("panel-collapsed", leftRatio === 0);
+      lyricPanel.classList.toggle("panel-collapsed", rightRatio === 0);
+
+      const actualLeft = leftPx !== null ? leftPx : sidebar.getBoundingClientRect().width;
+      const actualRight = rightPx !== null ? rightPx : lyricPanel.getBoundingClientRect().width;
+      const actualMain = Math.max(0, avail - actualLeft - actualRight);
+      mainContent.classList.toggle("panel-collapsed", actualMain <= 1);
+
+      if (persist) {
+        try {
+          localStorage.setItem(
+            "bilimusic_panel_ratios",
+            JSON.stringify({ left: leftRatio, right: rightRatio })
+          );
+        } catch {}
+      }
+    };
+
+    const startDrag = (side, splitterEl, downEvent) => {
+      downEvent.preventDefault();
+      if (window.innerWidth <= 720) return;
+
+      const initAvail = Math.max(1, shell.getBoundingClientRect().width - getSplitterSpace());
+      const otherLeftRatio =
+        leftRatio !== null
+          ? leftRatio
+          : Math.min(1, Math.max(0, sidebar.getBoundingClientRect().width / initAvail));
+      const otherRightRatio =
+        rightRatio !== null
+          ? rightRatio
+          : Math.min(1, Math.max(0, lyricPanel.getBoundingClientRect().width / initAvail));
+
+      const { defaultL, defaultR } = getDefaultWidths();
+
+      splitterEl.classList.add("dragging");
+      document.body.classList.add("is-resizing-panels");
+
+      const halfSplitter = (splitterEl.offsetWidth || 5) / 2;
+
+      const onMove = (moveEvent) => {
+        const rect = shell.getBoundingClientRect();
+        const avail = Math.max(1, rect.width - getSplitterSpace());
+        const edgeSnap = 26;
+        const defaultSnap = 20;
+
+        if (side === "left") {
+          const lockedRightPx = Math.round(avail * otherRightRatio);
+          const maxL = Math.max(0, avail - lockedRightPx);
+          let nextL = moveEvent.clientX - rect.left - halfSplitter;
+          let snappedDefault = false;
+
+          if (nextL < edgeSnap) {
+            leftRatio = 0;
+          } else if (maxL - nextL < edgeSnap) {
+            leftRatio = Math.max(0, 1 - otherRightRatio);
+          } else if (defaultL <= maxL && Math.abs(nextL - defaultL) <= defaultSnap) {
+            leftRatio = null;
+            snappedDefault = true;
+          } else {
+            nextL = Math.max(0, Math.min(nextL, maxL));
+            leftRatio = nextL / avail;
+          }
+
+          splitterEl.classList.toggle("snapped-default", snappedDefault);
+        } else {
+          const lockedLeftPx = Math.round(avail * otherLeftRatio);
+          const maxR = Math.max(0, avail - lockedLeftPx);
+          let nextR = rect.right - moveEvent.clientX - halfSplitter;
+          let snappedDefault = false;
+
+          if (nextR < edgeSnap) {
+            rightRatio = 0;
+          } else if (maxR - nextR < edgeSnap) {
+            rightRatio = Math.max(0, 1 - otherLeftRatio);
+          } else if (defaultR <= maxR && Math.abs(nextR - defaultR) <= defaultSnap) {
+            rightRatio = null;
+            snappedDefault = true;
+          } else {
+            nextR = Math.max(0, Math.min(nextR, maxR));
+            rightRatio = nextR / avail;
+          }
+
+          splitterEl.classList.toggle("snapped-default", snappedDefault);
+        }
+
+        applyPanelWidths(false);
+      };
+
+      const onUp = () => {
+        splitterEl.classList.remove("dragging", "snapped-default");
+        document.body.classList.remove("is-resizing-panels");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        applyPanelWidths(true);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    };
+
+    leftSplitter.addEventListener("pointerdown", (e) => startDrag("left", leftSplitter, e));
+    rightSplitter.addEventListener("pointerdown", (e) => startDrag("right", rightSplitter, e));
+
+    leftSplitter.addEventListener("dblclick", () => {
+      leftRatio = null;
+      applyPanelWidths(true);
+    });
+    rightSplitter.addEventListener("dblclick", () => {
+      rightRatio = null;
+      applyPanelWidths(true);
+    });
+
+    window.addEventListener("resize", () => applyPanelWidths(false));
+    applyPanelWidths(false);
+  }
+
   bindEvents() {
+    this.initPanelResizers();
     document.getElementById("importBtn").addEventListener("click", () => this.handleImportSearch());
     document.getElementById("searchInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter") this.handleImportSearch();
