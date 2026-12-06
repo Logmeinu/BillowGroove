@@ -3796,18 +3796,60 @@ class App {
       });
     }
 
+    const volumeWrap = document.getElementById("volumeControlWrap");
+    const volumeTooltip = document.getElementById("volumeTooltip");
     const volumeBar = document.getElementById("volumeBar");
     const muteBtn = document.getElementById("muteBtn");
+
+    // 移除原生 title，避免悬停半秒后系统白框叠在自定义气泡上
+    muteBtn.removeAttribute("title");
+    volumeBar.removeAttribute("title");
+
+    const updateVolumeDisplay = () => {
+      const ratio = Math.min(1, Math.max(0, Number(volumeBar.value)));
+      const pct = Math.round(ratio * 100);
+      const isMuted = this.audio.muted || pct === 0;
+      muteBtn.textContent = isMuted ? "🔇" : "🔊";
+
+      if (volumeTooltip) {
+        volumeTooltip.textContent = isMuted ? `静音 (${pct}%)` : `${pct}%`;
+        const barWidth = volumeBar.offsetWidth;
+        if (barWidth > 0) {
+          const thumbRadius = 8;
+          const thumbX =
+            volumeBar.offsetLeft + thumbRadius + ratio * Math.max(0, barWidth - thumbRadius * 2);
+          volumeTooltip.style.left = `${thumbX}px`;
+        } else {
+          volumeTooltip.style.left = "50%";
+        }
+      }
+    };
+
     this.applyEffectiveVolume();
+    updateVolumeDisplay();
+
+    volumeWrap?.addEventListener("pointerenter", updateVolumeDisplay);
+    window.addEventListener("resize", updateVolumeDisplay);
+
+    const stopAdjusting = () => {
+      volumeWrap?.classList.remove("is-adjusting");
+    };
+    volumeBar.addEventListener("pointerdown", () => {
+      volumeWrap?.classList.add("is-adjusting");
+      updateVolumeDisplay();
+    });
+    window.addEventListener("pointerup", stopAdjusting);
+    window.addEventListener("pointercancel", stopAdjusting);
+
     volumeBar.addEventListener("input", () => {
       this.audio.muted = Number(volumeBar.value) === 0;
       this.applyEffectiveVolume();
-      muteBtn.textContent = this.audio.muted ? "🔇" : "🔊";
+      updateVolumeDisplay();
     });
     muteBtn.addEventListener("click", () => {
       this.audio.muted = !this.audio.muted;
       this.applyEffectiveVolume();
-      muteBtn.textContent = this.audio.muted ? "🔇" : "🔊";
+      updateVolumeDisplay();
     });
 
     // 弹窗交互
