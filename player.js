@@ -38,6 +38,42 @@ function formatSeconds(sec) {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+function formatLrcTimestamp(sec, withBrackets = true) {
+  const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
+  const totalCs = Math.round(safeSec * 100);
+  const mm = String(Math.floor(totalCs / 6000)).padStart(2, "0");
+  const ss = String(Math.floor((totalCs % 6000) / 100)).padStart(2, "0");
+  const cs = String(totalCs % 100).padStart(2, "0");
+  const core = `${mm}:${ss}.${cs}`;
+  return withBrackets ? `[${core}]` : core;
+}
+
+function parseLrcToLineList(lrcText) {
+  if (!lrcText || !lrcText.trim()) return [];
+  const timeTagRegex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+  const result = [];
+
+  for (const raw of lrcText.split(/\r?\n/)) {
+    const matches = [...raw.matchAll(timeTagRegex)];
+    if (matches.length === 0) continue;
+    const text = raw.replace(timeTagRegex, "").trim();
+    if (!text) continue;
+
+    for (const m of matches) {
+      const min = parseInt(m[1], 10);
+      const sec = parseInt(m[2], 10);
+      const msStr = (m[3] || "0").padEnd(3, "0");
+      const ms = parseInt(msStr, 10);
+      result.push({
+        id: `sync_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        time: Math.round((min * 60 + sec + ms / 1000) * 100) / 100,
+        text
+      });
+    }
+  }
+  return result.sort((a, b) => a.time - b.time);
+}
+
 function formatUploadDate(timestampSec) {
   if (!timestampSec || !Number.isFinite(Number(timestampSec))) return "--";
   const d = new Date(Number(timestampSec) * 1000);
@@ -951,6 +987,13 @@ class App {
     this.pendingCandidates = [];
     this.assigningTrackId = null;
     this.editingTrack = null;
+
+    this.syncingTrack = null;
+    this.syncLines = [];
+    this.syncDraftTimestamp = 0;
+    this.syncStampLocked = false;
+    this.syncScriptQueue = [];
+    this.syncSpeedOptions = [1, 0.75, 1.25];
 
     this.audio = document.getElementById("audioPlayer");
     this.lyricEngine = new LyricEngine(
@@ -2192,6 +2235,7 @@ class App {
     document.getElementById("barArtist").textContent = track.artist;
 
     document.getElementById("editTrackBtn").disabled = false;
+    document.getElementById("syncLyricBtn").disabled = false;
     document.getElementById("fetchSubBtn").disabled = false;
 
     this.lyricEngine.parse(track.lrcText, track.lrcOffset || 0);
@@ -3344,6 +3388,254 @@ class App {
     document.getElementById("editModal").classList.add("hidden");
   }
 
+  /* =========================================================
+     在线听写打轴与歌词逐行校对工作台
+     ========================================================= */
+  async openLyricSyncModal(targetTrack = null) {
+    const track = targetTrack || this.currentTrack;
+    if (!track) return;
+
+    this.syncingTrack = track;
+    this.syncScriptQueue = [];
+    this.syncStampLocked = false;
+    this.audio.playbackRate = 1;
+
+    const speedBtn = document.getElementById("syncSpeedBtn");
+    if (speedBtn) speedBtn.textContent = "1.0x";
+
+    document.getElementById("syncTrackTitle").textContent = `听写校对 · ${track.title}`;
+    document.getElementById("syncScriptDrawer")?.classList.add("hidden");
+    document.getElementById("syncScriptTextarea").value = "";
+    document.getElementById("syncScriptQueueStatus").textContent = "未载入底稿队列";
+
+    // 若从编辑弹窗打开，优先读取编辑框中的最新草稿
+    const editModalVisible = !document.getElementById("editModal")?.classList.contains("hidden");
+    const sourceLrc =
+      editModalVisible && this.editingTrack?.id === track.id
+        ? document.getElementById("editLrcInput").value
+        : track.lrcText || "";
+
+    this.syncLines = parseLrcToLineList(sourceLrc);
+    this.renderSyncKeptList();
+
+    document.getElementById("lyricSyncModal").classList.remove("hidden");
+
+    // 自动确保音频流已加载到当前歌曲
+    if (this.currentTrack?.id !== track.id || !this.audio.src) {
+      await this.playTrack(track);
+    }
+
+    this.syncDraftTimestamp = Math.round((this.audio.currentTime || 0) * 100) / 100;
+    this.updateSyncStampUI();
+    this.updateSyncTransportUI();
+
+    const lineInput = document.getElementById("syncLineInput");
+    lineInput.value = "";
+    lineInput.focus();
+  }
+
+  closeLyricSyncModal() {
+    this.audio.playbackRate = 1;
+    this.syncingTrack = null;
+    document.getElementById("lyricSyncModal").classList.add("hidden");
+  }
+
+  updateSyncStampUI() {
+    const badge = document.getElementById("syncStampBadge");
+    if (badge) {
+      badge.textContent = formatLrcTimestamp(this.syncDraftTimestamp, false);
+    }
+  }
+
+  updateSyncTransportUI() {
+    if (!this.syncingTrack) return;
+    const playBtn = document.getElementById("syncPlayPauseBtn");
+    if (playBtn) {
+      playBtn.textContent = this.audio.paused ? "▶ 播放" : "⏸ 暂停";
+    }
+
+    const cur = this.audio.currentTime || 0;
+    const dur = this.audio.duration || 0;
+    const curEl = document.getElementById("syncCurrentTimeText");
+    const durEl = document.getElementById("syncDurationText");
+    const barEl = document.getElementById("syncProgressBar");
+
+    if (curEl) curEl.textContent = formatLrcTimestamp(cur, false);
+    if (durEl) durEl.textContent = formatLrcTimestamp(dur, false);
+    if (barEl && dur > 0) {
+      barEl.value = (cur / dur) * 100;
+    }
+
+    // 尚未开始输入当前行时，待命时间点随播放进度实时走动
+    if (!this.syncStampLocked) {
+      this.syncDraftTimestamp = Math.round(cur * 100) / 100;
+      this.updateSyncStampUI();
+    }
+
+    // 高亮已保留列表中当前正在播放到的歌词行
+    let activeIdx = -1;
+    for (let i = 0; i < this.syncLines.length; i++) {
+      if (cur >= this.syncLines[i].time) {
+        activeIdx = i;
+      } else {
+        break;
+      }
+    }
+    document.querySelectorAll("#syncKeptList .sync-kept-row").forEach((row, idx) => {
+      row.classList.toggle("active", idx === activeIdx);
+    });
+  }
+
+  commitCurrentSyncLine() {
+    const input = document.getElementById("syncLineInput");
+    const text = input.value.trim();
+    if (!text) {
+      input.focus();
+      return;
+    }
+
+    const time = Math.max(0, Math.round(this.syncDraftTimestamp * 100) / 100);
+    const newId = `sync_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    this.syncLines.push({ id: newId, time, text });
+    this.syncLines.sort((a, b) => a.time - b.time);
+
+    this.renderSyncKeptList(newId);
+
+    // 若载入了纯文本底稿队列，自动弹出下一句供继续编辑打轴
+    if (this.syncScriptQueue.length > 0) {
+      input.value = this.syncScriptQueue.shift();
+      this.updateScriptQueueStatus();
+    } else {
+      input.value = "";
+    }
+
+    this.syncStampLocked = false;
+    this.syncDraftTimestamp = Math.round((this.audio.currentTime || 0) * 100) / 100;
+    this.updateSyncStampUI();
+    input.focus();
+  }
+
+  updateScriptQueueStatus() {
+    const statusEl = document.getElementById("syncScriptQueueStatus");
+    if (!statusEl) return;
+    statusEl.textContent =
+      this.syncScriptQueue.length > 0
+        ? `待打轴队列剩余 ${this.syncScriptQueue.length} 行`
+        : "底稿队列已全部校对完成";
+  }
+
+  renderSyncKeptList(scrollToId = null) {
+    const listEl = document.getElementById("syncKeptList");
+    const countEl = document.getElementById("syncKeptCount");
+    if (countEl) countEl.textContent = String(this.syncLines.length);
+
+    listEl.innerHTML = "";
+    if (this.syncLines.length === 0) {
+      listEl.innerHTML = `<div class="stats-empty">还没有保留的歌词行，播放音频并在上方输入框按 Enter 即可逐行保留</div>`;
+      return;
+    }
+
+    this.syncLines.forEach((line) => {
+      const row = document.createElement("div");
+      row.className = "sync-kept-row";
+      row.dataset.id = line.id;
+
+      const timeBtn = document.createElement("button");
+      timeBtn.type = "button";
+      timeBtn.className = "sync-time-jump";
+      timeBtn.textContent = formatLrcTimestamp(line.time, false);
+      timeBtn.title = "点击跳转到此时间点试听";
+      timeBtn.addEventListener("click", () => {
+        if (this.audio.src) {
+          this.audio.currentTime = line.time;
+          if (this.audio.paused) this.audio.play().catch(() => {});
+        }
+      });
+
+      const minusBtn = document.createElement("button");
+      minusBtn.type = "button";
+      minusBtn.className = "sync-nudge-btn";
+      minusBtn.textContent = "-0.2s";
+      minusBtn.title = "该行时间点提前 0.2 秒";
+      minusBtn.addEventListener("click", () => {
+        line.time = Math.max(0, Math.round((line.time - 0.2) * 100) / 100);
+        this.syncLines.sort((a, b) => a.time - b.time);
+        this.renderSyncKeptList(line.id);
+      });
+
+      const plusBtn = document.createElement("button");
+      plusBtn.type = "button";
+      plusBtn.className = "sync-nudge-btn";
+      plusBtn.textContent = "+0.2s";
+      plusBtn.title = "该行时间点延后 0.2 秒";
+      plusBtn.addEventListener("click", () => {
+        line.time = Math.round((line.time + 0.2) * 100) / 100;
+        this.syncLines.sort((a, b) => a.time - b.time);
+        this.renderSyncKeptList(line.id);
+      });
+
+      const textInput = document.createElement("input");
+      textInput.type = "text";
+      textInput.className = "sync-row-text";
+      textInput.value = line.text;
+      textInput.title = "可直接修改此行文字";
+      textInput.addEventListener("input", () => {
+        line.text = textInput.value;
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn-icon";
+      delBtn.textContent = "✕";
+      delBtn.title = "删除此行";
+      delBtn.addEventListener("click", () => {
+        this.syncLines = this.syncLines.filter((item) => item.id !== line.id);
+        this.renderSyncKeptList();
+      });
+
+      row.append(timeBtn, minusBtn, plusBtn, textInput, delBtn);
+      listEl.appendChild(row);
+    });
+
+    if (scrollToId) {
+      const targetRow = listEl.querySelector(`[data-id="${scrollToId}"]`);
+      targetRow?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }
+
+  async saveLyricSyncResult() {
+    if (!this.syncingTrack) return;
+
+    const validLines = this.syncLines
+      .map((l) => ({ time: l.time, text: (l.text || "").trim() }))
+      .filter((l) => l.text.length > 0)
+      .sort((a, b) => a.time - b.time);
+
+    const lrcText = validLines
+      .map((l) => `${formatLrcTimestamp(l.time, true)} ${l.text}`)
+      .join("\n");
+
+    const track = (await this.db.get("tracks", this.syncingTrack.id)) || this.syncingTrack;
+    track.lrcText = lrcText;
+    await this.db.put("tracks", track);
+    this.tracksMap.set(track.id, track);
+
+    if (this.currentTrack?.id === track.id) {
+      this.currentTrack = track;
+      this.lyricEngine.parse(lrcText, track.lrcOffset || 0);
+      this.lyricEngine.sync(this.audio.currentTime || 0);
+    }
+
+    if (this.editingTrack?.id === track.id) {
+      this.editingTrack = track;
+      const editLrcEl = document.getElementById("editLrcInput");
+      if (editLrcEl) editLrcEl.value = lrcText;
+    }
+
+    this.closeLyricSyncModal();
+  }
+
   setupMediaSession() {
     if (!("mediaSession" in navigator)) return;
     navigator.mediaSession.setActionHandler("play", () => this.audio.play());
@@ -3712,11 +4004,13 @@ class App {
     this.audio.addEventListener("play", () => {
       playPauseBtn.textContent = "⏸";
       this.lastPlayTickTime = performance.now();
+      this.updateSyncTransportUI();
     });
     this.audio.addEventListener("pause", () => {
       playPauseBtn.textContent = "▶";
       this.lastPlayTickTime = null;
       this.flushListeningProgress(true);
+      this.updateSyncTransportUI();
     });
     this.audio.addEventListener("ended", () => {
       this.lastPlayTickTime = null;
@@ -3767,6 +4061,7 @@ class App {
       }
       this.lyricEngine.sync(cur);
       this.handlePlaybackTimeTick();
+      this.updateSyncTransportUI();
     });
 
     progressBar.addEventListener("input", () => {
@@ -3805,38 +4100,127 @@ class App {
     muteBtn.removeAttribute("title");
     volumeBar.removeAttribute("title");
 
-    const updateVolumeDisplay = () => {
+    let isAdjustingVolume = false;
+    let isHoveringVolumeBar = false;
+    let lastHoverClientX = null;
+
+    const positionTooltipOnThumb = () => {
       const ratio = Math.min(1, Math.max(0, Number(volumeBar.value)));
       const pct = Math.round(ratio * 100);
       const isMuted = this.audio.muted || pct === 0;
       muteBtn.textContent = isMuted ? "🔇" : "🔊";
 
-      if (volumeTooltip) {
-        volumeTooltip.textContent = isMuted ? `静音 (${pct}%)` : `${pct}%`;
-        const barWidth = volumeBar.offsetWidth;
-        if (barWidth > 0) {
-          const thumbRadius = 8;
-          const thumbX =
-            volumeBar.offsetLeft + thumbRadius + ratio * Math.max(0, barWidth - thumbRadius * 2);
-          volumeTooltip.style.left = `${thumbX}px`;
-        } else {
-          volumeTooltip.style.left = "50%";
-        }
+      if (!volumeTooltip) return;
+      volumeTooltip.textContent = isMuted ? `静音 (${pct}%)` : `${pct}%`;
+
+      const barWidth = volumeBar.offsetWidth;
+      if (barWidth > 0) {
+        const thumbRadius = 8;
+        const thumbX =
+          volumeBar.offsetLeft + thumbRadius + ratio * Math.max(0, barWidth - thumbRadius * 2);
+        volumeTooltip.style.left = `${thumbX}px`;
+      } else {
+        volumeTooltip.style.left = "50%";
       }
     };
 
-    this.applyEffectiveVolume();
-    updateVolumeDisplay();
+    const positionTooltipAtPointer = (clientX) => {
+      if (!volumeTooltip || !Number.isFinite(clientX)) return;
+      const barRect = volumeBar.getBoundingClientRect();
+      const barWidth = volumeBar.offsetWidth;
+      if (barRect.width <= 0 || barWidth <= 0) {
+        positionTooltipOnThumb();
+        return;
+      }
 
-    volumeWrap?.addEventListener("pointerenter", updateVolumeDisplay);
+      const thumbRadius = 8;
+      const usableWidth = Math.max(1, barRect.width - thumbRadius * 2);
+      const clampedRelX = Math.min(
+        usableWidth,
+        Math.max(0, clientX - barRect.left - thumbRadius)
+      );
+      const rawRatio = clampedRelX / usableWidth;
+      const step = Number(volumeBar.step) || 0.02;
+      const snappedRatio = Math.min(1, Math.max(0, Math.round(rawRatio / step) * step));
+      const hoverPct = Math.round(snappedRatio * 100);
+
+      volumeTooltip.textContent = `${hoverPct}%`;
+      const tooltipX =
+        volumeBar.offsetLeft +
+        thumbRadius +
+        (clampedRelX / usableWidth) * Math.max(0, barWidth - thumbRadius * 2);
+      volumeTooltip.style.left = `${tooltipX}px`;
+    };
+
+    const updateVolumeDisplay = () => {
+      if (!isAdjustingVolume && isHoveringVolumeBar && lastHoverClientX !== null) {
+        const ratio = Math.min(1, Math.max(0, Number(volumeBar.value)));
+        const pct = Math.round(ratio * 100);
+        muteBtn.textContent = this.audio.muted || pct === 0 ? "🔇" : "🔊";
+        positionTooltipAtPointer(lastHoverClientX);
+        return;
+      }
+      positionTooltipOnThumb();
+    };
+
+    this.applyEffectiveVolume();
+    positionTooltipOnThumb();
+
+    volumeBar.addEventListener("pointerenter", (e) => {
+      isHoveringVolumeBar = true;
+      lastHoverClientX = e.clientX;
+      if (!isAdjustingVolume) {
+        positionTooltipAtPointer(e.clientX);
+      }
+    });
+
+    volumeBar.addEventListener("pointermove", (e) => {
+      isHoveringVolumeBar = true;
+      lastHoverClientX = e.clientX;
+      if (!isAdjustingVolume) {
+        positionTooltipAtPointer(e.clientX);
+      }
+    });
+
+    volumeBar.addEventListener("pointerleave", () => {
+      isHoveringVolumeBar = false;
+      lastHoverClientX = null;
+      if (!isAdjustingVolume) {
+        positionTooltipOnThumb();
+      }
+    });
+
+    muteBtn.addEventListener("pointerenter", () => {
+      if (!isAdjustingVolume) {
+        positionTooltipOnThumb();
+      }
+    });
+
     window.addEventListener("resize", updateVolumeDisplay);
 
-    const stopAdjusting = () => {
+    const stopAdjusting = (e) => {
+      if (!isAdjustingVolume) return;
+      isAdjustingVolume = false;
       volumeWrap?.classList.remove("is-adjusting");
-    };
-    volumeBar.addEventListener("pointerdown", () => {
-      volumeWrap?.classList.add("is-adjusting");
+
+      if (e && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+        const rect = volumeBar.getBoundingClientRect();
+        const stillInsideBar =
+          e.clientX >= rect.left &&
+          e.clientX <= rect.right &&
+          e.clientY >= rect.top &&
+          e.clientY <= rect.bottom;
+        isHoveringVolumeBar = stillInsideBar;
+        lastHoverClientX = stillInsideBar ? e.clientX : null;
+      }
       updateVolumeDisplay();
+    };
+
+    volumeBar.addEventListener("pointerdown", (e) => {
+      isAdjustingVolume = true;
+      lastHoverClientX = e.clientX;
+      volumeWrap?.classList.add("is-adjusting");
+      positionTooltipOnThumb();
     });
     window.addEventListener("pointerup", stopAdjusting);
     window.addEventListener("pointercancel", stopAdjusting);
@@ -3844,7 +4228,7 @@ class App {
     volumeBar.addEventListener("input", () => {
       this.audio.muted = Number(volumeBar.value) === 0;
       this.applyEffectiveVolume();
-      updateVolumeDisplay();
+      positionTooltipOnThumb();
     });
     muteBtn.addEventListener("click", () => {
       this.audio.muted = !this.audio.muted;
@@ -3991,6 +4375,137 @@ class App {
       if (!file) return;
       document.getElementById("editLrcInput").value = await file.text();
       lrcFileInput.value = "";
+    });
+
+    // 听写打轴与歌词逐行校对工作台事件
+    document.getElementById("syncLyricBtn")?.addEventListener("click", () => {
+      this.openLyricSyncModal(this.currentTrack);
+    });
+    document.getElementById("openSyncFromEditBtn")?.addEventListener("click", () => {
+      this.openLyricSyncModal(this.editingTrack);
+    });
+    document.getElementById("closeLyricSyncModal")?.addEventListener("click", () => {
+      this.closeLyricSyncModal();
+    });
+    document.getElementById("cancelLyricSyncBtn")?.addEventListener("click", () => {
+      this.closeLyricSyncModal();
+    });
+    document.getElementById("saveLyricSyncBtn")?.addEventListener("click", () => {
+      this.saveLyricSyncResult();
+    });
+
+    document.getElementById("syncPlayPauseBtn")?.addEventListener("click", () => {
+      if (!this.audio.src) return;
+      if (this.audio.paused) {
+        this.audio.play().catch(() => {});
+      } else {
+        this.audio.pause();
+      }
+    });
+    document.getElementById("syncRewindBtn")?.addEventListener("click", () => {
+      if (!this.audio.src) return;
+      this.audio.currentTime = Math.max(0, this.audio.currentTime - 3);
+      if (!this.syncStampLocked) {
+        this.syncDraftTimestamp = Math.round(this.audio.currentTime * 100) / 100;
+        this.updateSyncStampUI();
+      }
+    });
+    document.getElementById("syncForwardBtn")?.addEventListener("click", () => {
+      if (!this.audio.src || !Number.isFinite(this.audio.duration)) return;
+      this.audio.currentTime = Math.min(this.audio.duration, this.audio.currentTime + 3);
+    });
+    document.getElementById("syncSpeedBtn")?.addEventListener("click", (e) => {
+      const curRate = this.audio.playbackRate || 1;
+      const idx = this.syncSpeedOptions.indexOf(curRate);
+      const nextRate = this.syncSpeedOptions[(idx + 1) % this.syncSpeedOptions.length];
+      this.audio.playbackRate = nextRate;
+      e.currentTarget.textContent = `${nextRate.toFixed(2).replace(/\.00$/, ".0")}x`;
+    });
+
+    document.getElementById("syncProgressBar")?.addEventListener("input", (e) => {
+      const dur = this.audio.duration || 0;
+      if (dur > 0) {
+        this.audio.currentTime = (Number(e.target.value) / 100) * dur;
+        this.updateSyncTransportUI();
+      }
+    });
+
+    document.getElementById("toggleScriptDrawerBtn")?.addEventListener("click", () => {
+      document.getElementById("syncScriptDrawer")?.classList.toggle("hidden");
+    });
+    document.getElementById("loadScriptQueueBtn")?.addEventListener("click", () => {
+      const raw = document.getElementById("syncScriptTextarea").value;
+      const lines = raw
+        .split(/\r?\n/)
+        .map((s) => s.replace(/^\[[^\]]+\]\s*/, "").trim())
+        .filter(Boolean);
+      if (lines.length === 0) {
+        alert("请先在文本框中粘贴至少一行歌词底稿");
+        return;
+      }
+      this.syncScriptQueue = lines;
+      const lineInput = document.getElementById("syncLineInput");
+      lineInput.value = this.syncScriptQueue.shift();
+      this.syncStampLocked = false;
+      this.updateScriptQueueStatus();
+      document.getElementById("syncScriptDrawer")?.classList.add("hidden");
+      lineInput.focus();
+    });
+
+    document.getElementById("syncRecaptureStampBtn")?.addEventListener("click", () => {
+      this.syncDraftTimestamp = Math.round((this.audio.currentTime || 0) * 100) / 100;
+      this.syncStampLocked = true;
+      this.updateSyncStampUI();
+      document.getElementById("syncLineInput")?.focus();
+    });
+    document.getElementById("syncStampMinusBtn")?.addEventListener("click", () => {
+      this.syncDraftTimestamp = Math.max(0, Math.round((this.syncDraftTimestamp - 0.2) * 100) / 100);
+      this.syncStampLocked = true;
+      this.updateSyncStampUI();
+    });
+    document.getElementById("syncStampPlusBtn")?.addEventListener("click", () => {
+      this.syncDraftTimestamp = Math.round((this.syncDraftTimestamp + 0.2) * 100) / 100;
+      this.syncStampLocked = true;
+      this.updateSyncStampUI();
+    });
+
+    const syncLineInput = document.getElementById("syncLineInput");
+    syncLineInput?.addEventListener("input", () => {
+      if (syncLineInput.value.trim().length > 0 && !this.syncStampLocked) {
+        this.syncDraftTimestamp = Math.round((this.audio.currentTime || 0) * 100) / 100;
+        this.syncStampLocked = true;
+        this.updateSyncStampUI();
+      } else if (syncLineInput.value.trim().length === 0 && this.syncScriptQueue.length === 0) {
+        this.syncStampLocked = false;
+      }
+    });
+    syncLineInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        this.commitCurrentSyncLine();
+      } else if (e.altKey && e.code === "Space") {
+        e.preventDefault();
+        if (this.audio.paused) this.audio.play().catch(() => {});
+        else this.audio.pause();
+      } else if (e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        this.audio.currentTime = Math.max(0, (this.audio.currentTime || 0) - 3);
+      } else if (e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        if (Number.isFinite(this.audio.duration)) {
+          this.audio.currentTime = Math.min(this.audio.duration, (this.audio.currentTime || 0) + 3);
+        }
+      }
+    });
+    document.getElementById("syncCommitLineBtn")?.addEventListener("click", () => {
+      this.commitCurrentSyncLine();
+    });
+    document.getElementById("syncClearAllLinesBtn")?.addEventListener("click", () => {
+      if (this.syncLines.length === 0) return;
+      if (confirm("确定要清空当前所有已保留的歌词行吗？")) {
+        this.syncLines = [];
+        this.renderSyncKeptList();
+      }
     });
 
     // 自动提取 B 站 CC 字幕作为歌词

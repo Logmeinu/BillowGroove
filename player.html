@@ -115,6 +115,7 @@
         <div id="stagePubdate" class="stage-pubdate"></div>
         <div class="stage-tools">
           <button id="editTrackBtn" class="btn-ghost btn-sm" disabled>编辑信息 / 歌词</button>
+          <button id="syncLyricBtn" class="btn-ghost btn-sm" disabled>听写校对</button>
           <button id="fetchSubBtn" class="btn-ghost btn-sm" disabled>提取 B 站字幕</button>
         </div>
       </div>
@@ -234,7 +235,10 @@
         </div>
         <div class="lrc-label-row">
           <span>LRC 时间轴歌词</span>
-          <button type="button" id="uploadLrcBtn" class="btn-ghost btn-sm">导入本地 .lrc 文件</button>
+          <div style="display: flex; gap: 6px;">
+            <button type="button" id="openSyncFromEditBtn" class="btn-ghost btn-sm">听写校对</button>
+            <button type="button" id="uploadLrcBtn" class="btn-ghost btn-sm">导入本地 .lrc 文件</button>
+          </div>
           <input type="file" id="lrcFileInput" accept=".lrc,.txt" hidden />
         </div>
         <textarea
@@ -362,6 +366,80 @@
       <div class="modal-footer" style="justify-content: space-between;">
         <span class="offset-hint">仅统计实际出声播放时长，数据随歌单包一同备份</span>
         <button id="doneStatsBtn" class="btn-primary">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 7：在线听写打轴与歌词逐行校对工作台 -->
+  <div id="lyricSyncModal" class="modal hidden">
+    <div class="modal-card sync-modal-card">
+      <div class="modal-header">
+        <h3 id="syncTrackTitle">听写打轴与歌词校对</h3>
+        <button id="closeLyricSyncModal" class="btn-icon">✕</button>
+      </div>
+
+      <div class="sync-player-bar">
+        <div class="sync-transport-row">
+          <button type="button" id="syncPlayPauseBtn" class="btn-primary btn-sm">▶ 播放</button>
+          <button type="button" id="syncRewindBtn" class="btn-ghost btn-sm" title="回退 3 秒重听 (Alt + ←)">↺ -3s</button>
+          <button type="button" id="syncForwardBtn" class="btn-ghost btn-sm" title="前进 3 秒 (Alt + →)">+3s ↻</button>
+          <button type="button" id="syncSpeedBtn" class="btn-ghost btn-sm" title="切换听写播放倍速">1.0x</button>
+          <button type="button" id="toggleScriptDrawerBtn" class="btn-ghost btn-sm" style="margin-left: auto;">📋 粘贴纯文本底稿</button>
+        </div>
+        <div class="sync-progress-row">
+          <span id="syncCurrentTimeText">00:00.00</span>
+          <input type="range" id="syncProgressBar" min="0" max="100" value="0" step="0.05" />
+          <span id="syncDurationText">00:00.00</span>
+        </div>
+      </div>
+
+      <div id="syncScriptDrawer" class="sync-script-drawer hidden">
+        <textarea
+          id="syncScriptTextarea"
+          rows="3"
+          placeholder="可选：将纯文本歌词按行粘贴到这里，点击载入后每次按 Enter 会自动弹出下一句供你编辑并打上时间戳..."
+        ></textarea>
+        <div class="lrc-label-row">
+          <span id="syncScriptQueueStatus" class="offset-hint">未载入底稿队列</span>
+          <button type="button" id="loadScriptQueueBtn" class="btn-ghost btn-sm">载入逐行校对队列</button>
+        </div>
+      </div>
+
+      <div class="sync-editor-box">
+        <div class="sync-stamp-row">
+          <span class="offset-hint">本行时间点：</span>
+          <strong id="syncStampBadge" class="sync-stamp-badge">00:00.00</strong>
+          <button type="button" id="syncStampMinusBtn" class="btn-ghost btn-sm" title="时间点提前 0.2 秒">-0.2s</button>
+          <button type="button" id="syncStampPlusBtn" class="btn-ghost btn-sm" title="时间点延后 0.2 秒">+0.2s</button>
+          <button type="button" id="syncRecaptureStampBtn" class="btn-ghost btn-sm" title="抓取当前播放时刻作为起唱时间">⏱ 抓当前时刻</button>
+        </div>
+        <div class="sync-input-row">
+          <input
+            type="text"
+            id="syncLineInput"
+            placeholder="听音频输入或修改当前句歌词，按 Enter 确定保留这一行..."
+            autocomplete="off"
+          />
+          <button type="button" id="syncCommitLineBtn" class="btn-primary">确定保留此行</button>
+        </div>
+        <div class="offset-hint">
+          提示：开始输入文字时自动锁定当前播放时刻；快捷键 <kbd>Enter</kbd> 保留此行，<kbd>Alt + Space</kbd> 暂停/继续，<kbd>Alt + ←</kbd> 回退 3 秒
+        </div>
+      </div>
+
+      <div class="sync-kept-header">
+        <span>已保留歌词（共 <strong id="syncKeptCount">0</strong> 行，点击时间可试听跳转）</span>
+        <button type="button" id="syncClearAllLinesBtn" class="btn-icon" title="清空全部已保留行">清空全部</button>
+      </div>
+
+      <div id="syncKeptList" class="modal-body sync-kept-list"></div>
+
+      <div class="modal-footer" style="justify-content: space-between;">
+        <span class="offset-hint">保存后直接写入本地曲库并同步滚动歌词</span>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" id="cancelLyricSyncBtn" class="btn-ghost">取消</button>
+          <button type="button" id="saveLyricSyncBtn" class="btn-primary">保存并应用歌词</button>
+        </div>
       </div>
     </div>
   </div>
