@@ -775,6 +775,13 @@ class BiliService {
       throw new Error("未找到可用的音频流轨道");
     }
 
+    // 优先使用标准 mirror CDN 线路，将易触发 403 防盗链的 mcdn 节点排在后面
+    candidateUrls.sort((a, b) => {
+      const aMcdn = a.includes(".mcdn.") ? 1 : 0;
+      const bMcdn = b.includes(".mcdn.") ? 1 : 0;
+      return aMcdn - bMcdn;
+    });
+
     return {
       urls: candidateUrls,
       cid: targetCid
@@ -994,6 +1001,7 @@ class App {
     this.syncStampLocked = false;
     this.syncScriptQueue = [];
     this.syncSpeedOptions = [1, 0.75, 1.25];
+    this.syncBaseOffset = 0;
 
     this.audio = document.getElementById("audioPlayer");
     this.lyricEngine = new LyricEngine(
@@ -1004,7 +1012,52 @@ class App {
     );
   }
 
+  async ensureBiliCdnHeaderRules() {
+    if (!chrome?.declarativeNetRequest?.updateSessionRules) return;
+    try {
+      const ruleId = 95271;
+      await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [ruleId],
+        addRules: [
+          {
+            id: ruleId,
+            priority: 100,
+            action: {
+              type: "modifyHeaders",
+              requestHeaders: [
+                {
+                  header: "Referer",
+                  operation: "set",
+                  value: "https://www.bilibili.com/"
+                },
+                {
+                  header: "Origin",
+                  operation: "set",
+                  value: "https://www.bilibili.com"
+                }
+              ]
+            },
+            condition: {
+              requestDomains: [
+                "bilibili.com",
+                "bilivideo.com",
+                "bilivideo.cn",
+                "akamaized.net",
+                "hdslb.com",
+                "szbdyd.com"
+              ],
+              resourceTypes: ["xmlhttprequest", "media", "other"]
+            }
+          }
+        ]
+      });
+    } catch (err) {
+      console.warn("[BillowGroove] 动态设置 B 站请求头规则失败:", err);
+    }
+  }
+
   async start() {
+    await this.ensureBiliCdnHeaderRules();
     await this.db.init();
     await this.reloadData();
     this.bindEvents();
@@ -2010,7 +2063,7 @@ class App {
     if (this.playMode === "shuffle") {
       const pool = inMultiScope
         ? this.collectUniqueTracksFromPlaylists([...this.multiShufflePlaylistIds])
-        : rawTracks;
+        : this.getRecursiveTracks(playlist.id);
       const rest = pool.filter((t) => t.id !== chosen.id);
       this.queue = [chosen, ...shuffleArray(rest)];
       this.queueIndex = 0;
@@ -2085,9 +2138,17 @@ class App {
             document.getElementById("playPauseBtn").textContent = "⏸";
             this.updateMediaSessionMetadata(track);
 
-            // 若开启自动音量均衡且当前歌曲尚未测算响度，则在后台静默拉流测算
+            // 若开启自动音量均衡且当前歌曲尚未测算响度，则复用已播通的线路在后台测算
             if (this.autoVolumeEnabled && !this.isTrackVolumeCalibrated(track)) {
-              this.autoCalibrateTrackVolume(track, stream.urls, requestId);
+              const prioritizedUrls = [
+                candidateUrl,
+                ...stream.urls.filter((u) => u !== candidateUrl)
+              ];
+              setTimeout(() => {
+                if (requestId === this.playRequestId && this.currentTrack?.id === track.id) {
+                  this.autoCalibrateTrackVolume(track, prioritizedUrls, requestId);
+                }
+              }, 1200);
             }
 
             if (!track.pubdate) {
@@ -2438,9 +2499,13 @@ class App {
       text.textContent = `${depth > 0 ? "└ " : ""}${pl.name}`;
 
       const directSongs = pl.trackIds.filter((id) => this.tracksMap.has(id)).length;
+      const hasDescendants = this.getDescendantIds(pl.id).length > 0;
+      const totalRecursive = hasDescendants ? this.getRecursiveTracks(pl.id).length : directSongs;
       const countSpan = document.createElement("span");
       countSpan.className = "assign-row-count";
-      countSpan.textContent = `${directSongs} 首`;
+      countSpan.textContent = hasDescendants
+        ? `直属 ${directSongs} 首 · 含子歌单 ${totalRecursive} 首`
+        : `${directSongs} 首`;
 
       label.append(checkbox, text, countSpan);
       body.appendChild(label);
@@ -2832,29 +2897,43 @@ class App {
       throw new Error("当前浏览器不支持 Web Audio 响度分析");
     }
 
-    let arrayBuffer = null;
+    let audioBuffer = null;
     let lastErr = null;
 
     for (const url of urls) {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-      try {
-        const res = await fetch(url, signal ? { signal } : undefined);
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
+      // 模拟 <audio> 发送 Range 请求头：先尝试前 1.5MB 分片（快速且避开大文件 567 限流），解码失败再试完整流
+      for (const rangeVal of ["bytes=0-1572863", "bytes=0-"]) {
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        try {
+          const fetchOpts = {
+            headers: { Range: rangeVal }
+          };
+          if (signal) fetchOpts.signal = signal;
+
+          const res = await fetch(url, fetchOpts);
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const arrayBuffer = await res.arrayBuffer();
+          if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+            throw new Error("空音频流");
+          }
+          audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+          if (audioBuffer) break;
+        } catch (err) {
+          if (err?.name === "AbortError") throw err;
+          lastErr = err;
+          // 如果是 HTTP 403/567 拒绝，直接切换下一条 CDN 线路，不再重复请求同一条链接
+          if (/^HTTP \d+/.test(err?.message || "")) break;
         }
-        arrayBuffer = await res.arrayBuffer();
-        if (arrayBuffer && arrayBuffer.byteLength > 0) break;
-      } catch (err) {
-        if (err?.name === "AbortError") throw err;
-        lastErr = err;
       }
+      if (audioBuffer) break;
     }
 
-    if (!arrayBuffer) {
+    if (!audioBuffer) {
       throw lastErr || new Error("无法拉取音频流进行响度分析");
     }
-
-    const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
     const numChannels = audioBuffer.numberOfChannels;
     const length = audioBuffer.length;
     const sampleRate = audioBuffer.sampleRate;
@@ -3408,12 +3487,28 @@ class App {
     document.getElementById("syncScriptTextarea").value = "";
     document.getElementById("syncScriptQueueStatus").textContent = "未载入底稿队列";
 
-    // 若从编辑弹窗打开，优先读取编辑框中的最新草稿
+    // 若从编辑弹窗打开，优先读取编辑框中的最新草稿与最新偏移值
     const editModalVisible = !document.getElementById("editModal")?.classList.contains("hidden");
     const sourceLrc =
       editModalVisible && this.editingTrack?.id === track.id
         ? document.getElementById("editLrcInput").value
         : track.lrcText || "";
+    const parsedEditOffset = parseFloat(document.getElementById("editLrcOffsetInput")?.value);
+    this.syncBaseOffset =
+      editModalVisible && this.editingTrack?.id === track.id && Number.isFinite(parsedEditOffset)
+        ? parsedEditOffset
+        : Number(track.lrcOffset) || 0;
+
+    const offsetNotice = document.getElementById("syncOffsetNotice");
+    if (offsetNotice) {
+      if (this.syncBaseOffset !== 0) {
+        const sign = this.syncBaseOffset > 0 ? "+" : "";
+        offsetNotice.textContent = `已自动计入全局偏移 ${sign}${this.syncBaseOffset}s`;
+        offsetNotice.classList.remove("hidden");
+      } else {
+        offsetNotice.classList.add("hidden");
+      }
+    }
 
     this.syncLines = parseLrcToLineList(sourceLrc);
     this.renderSyncKeptList();
@@ -3425,7 +3520,7 @@ class App {
       await this.playTrack(track);
     }
 
-    this.syncDraftTimestamp = Math.round((this.audio.currentTime || 0) * 100) / 100;
+    this.syncDraftTimestamp = this.computeCapturedLrcTime();
     this.updateSyncStampUI();
     this.updateSyncTransportUI();
 
@@ -3438,6 +3533,12 @@ class App {
     this.audio.playbackRate = 1;
     this.syncingTrack = null;
     document.getElementById("lyricSyncModal").classList.add("hidden");
+  }
+
+  computeCapturedLrcTime() {
+    const rawCur = this.audio.currentTime || 0;
+    const lrcTime = rawCur - this.syncBaseOffset;
+    return Math.max(0, Math.round(lrcTime * 100) / 100);
   }
 
   updateSyncStampUI() {
@@ -3466,16 +3567,17 @@ class App {
       barEl.value = (cur / dur) * 100;
     }
 
-    // 尚未开始输入当前行时，待命时间点随播放进度实时走动
+    // 尚未开始输入当前行时，待命时间点随播放进度实时走动（同步计入手调的全局歌词延迟）
     if (!this.syncStampLocked) {
-      this.syncDraftTimestamp = Math.round(cur * 100) / 100;
+      this.syncDraftTimestamp = this.computeCapturedLrcTime();
       this.updateSyncStampUI();
     }
 
-    // 高亮已保留列表中当前正在播放到的歌词行
+    // 高亮已保留列表中当前正在播放到的歌词行（与主舞台 effectiveTime 算法一致）
+    const effectiveCur = cur - this.syncBaseOffset;
     let activeIdx = -1;
     for (let i = 0; i < this.syncLines.length; i++) {
-      if (cur >= this.syncLines[i].time) {
+      if (effectiveCur >= this.syncLines[i].time) {
         activeIdx = i;
       } else {
         break;
@@ -3511,7 +3613,7 @@ class App {
     }
 
     this.syncStampLocked = false;
-    this.syncDraftTimestamp = Math.round((this.audio.currentTime || 0) * 100) / 100;
+    this.syncDraftTimestamp = this.computeCapturedLrcTime();
     this.updateSyncStampUI();
     input.focus();
   }
@@ -3548,7 +3650,7 @@ class App {
       timeBtn.title = "点击跳转到此时间点试听";
       timeBtn.addEventListener("click", () => {
         if (this.audio.src) {
-          this.audio.currentTime = line.time;
+          this.audio.currentTime = Math.max(0, line.time + this.syncBaseOffset);
           if (this.audio.paused) this.audio.play().catch(() => {});
         }
       });
@@ -3906,7 +4008,12 @@ class App {
         return;
       }
       const pl = this.getActivePlaylist();
-      if (pl && pl.trackIds.length > 0) this.playFromPlaylist(pl, 0);
+      if (!pl) return;
+      if (pl.trackIds.length > 0) {
+        this.playFromPlaylist(pl, 0);
+      } else if (this.getDescendantIds(pl.id).length > 0) {
+        this.playPlaylistRecursive(pl);
+      }
     });
     document.getElementById("playRecursiveBtn").addEventListener("click", () => {
       const pl = this.getActivePlaylist();
@@ -4325,7 +4432,13 @@ class App {
             this.editingTrack.bvid,
             this.editingTrack.cid
           );
-          const result = await this.measureStreamLoudness(stream.urls);
+          const candidateUrls =
+            this.currentTrack?.id === this.editingTrack.id &&
+            this.audio.src &&
+            !this.audio.error
+              ? [this.audio.src, ...stream.urls.filter((u) => u !== this.audio.src)]
+              : stream.urls;
+          const result = await this.measureStreamLoudness(candidateUrls);
           applyLiveVolumePreview(result.volumeGain, "auto", result.dbfs);
         } catch (err) {
           alert(`自动测算失败：${err.message}`);
@@ -4453,7 +4566,7 @@ class App {
     });
 
     document.getElementById("syncRecaptureStampBtn")?.addEventListener("click", () => {
-      this.syncDraftTimestamp = Math.round((this.audio.currentTime || 0) * 100) / 100;
+      this.syncDraftTimestamp = this.computeCapturedLrcTime();
       this.syncStampLocked = true;
       this.updateSyncStampUI();
       document.getElementById("syncLineInput")?.focus();
@@ -4472,13 +4585,14 @@ class App {
     const syncLineInput = document.getElementById("syncLineInput");
     syncLineInput?.addEventListener("input", () => {
       if (syncLineInput.value.trim().length > 0 && !this.syncStampLocked) {
-        this.syncDraftTimestamp = Math.round((this.audio.currentTime || 0) * 100) / 100;
+        this.syncDraftTimestamp = this.computeCapturedLrcTime();
         this.syncStampLocked = true;
         this.updateSyncStampUI();
       } else if (syncLineInput.value.trim().length === 0 && this.syncScriptQueue.length === 0) {
         this.syncStampLocked = false;
       }
     });
+
     syncLineInput?.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();

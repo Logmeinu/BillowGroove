@@ -429,7 +429,10 @@
 
       <div class="sync-kept-header">
         <span>已保留歌词（共 <strong id="syncKeptCount">0</strong> 行，点击时间可试听跳转）</span>
-        <button type="button" id="syncClearAllLinesBtn" class="btn-icon" title="清空全部已保留行">清空全部</button>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span id="syncOffsetNotice" class="offset-hint hidden"></span>
+          <button type="button" id="syncClearAllLinesBtn" class="btn-icon" title="清空全部已保留行">清空全部</button>
+        </div>
       </div>
 
       <div id="syncKeptList" class="modal-body sync-kept-list"></div>

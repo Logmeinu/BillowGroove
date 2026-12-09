@@ -18,8 +18,13 @@
       ]
     },
     "condition": {
-      "urlFilter": "bilivideo.com",
-      "resourceTypes": ["xmlhttprequest", "media"]
+      "requestDomains": [
+        "bilivideo.com",
+        "bilivideo.cn",
+        "akamaized.net",
+        "szbdyd.com"
+      ],
+      "resourceTypes": ["xmlhttprequest", "media", "other"]
     }
   },
   {
@@ -36,7 +41,7 @@
       ]
     },
     "condition": {
-      "urlFilter": "hdslb.com",
+      "requestDomains": ["hdslb.com"],
       "resourceTypes": ["image", "xmlhttprequest"]
     }
   },
@@ -59,7 +64,7 @@
       ]
     },
     "condition": {
-      "urlFilter": "api.bilibili.com",
+      "requestDomains": ["api.bilibili.com"],
       "resourceTypes": ["xmlhttprequest"]
     }
   }
