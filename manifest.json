@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BillowGroove 个人专属音乐台",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "基于 B 站音源的纯前端本地歌单与歌词同步音乐播放器",
   "permissions": [
     "declarativeNetRequest",
@@ -16,15 +16,6 @@
     "https://*.hdslb.com/*",
     "https://*.szbdyd.com/*"
   ],
-  "declarative_net_request": {
-    "rule_resources": [
-      {
-        "id": "bili_header_rules",
-        "enabled": true,
-        "path": "rules.json"
-      }
-    ]
-  },
   "action": {
     "default_title": "打开个人音乐台"
   },

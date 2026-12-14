@@ -114,7 +114,7 @@
         <div id="stageArtist" class="stage-artist">从左侧导入 B 站视频开始听歌</div>
         <div id="stagePubdate" class="stage-pubdate"></div>
         <div class="stage-tools">
-          <button id="editTrackBtn" class="btn-ghost btn-sm" disabled>编辑信息 / 歌词</button>
+          <button id="editTrackBtn" class="btn-ghost btn-sm" disabled>编辑信息</button>
           <button id="syncLyricBtn" class="btn-ghost btn-sm" disabled>听写校对</button>
           <button id="fetchSubBtn" class="btn-ghost btn-sm" disabled>提取 B 站字幕</button>
         </div>
@@ -204,14 +204,14 @@
           <input type="text" id="editCoverInput" />
         </label>
         <div class="offset-control-group">
-          <div class="lrc-label-row" id="toggleVolumePanelBtn" style="cursor: pointer; user-select: none;" title="点击展开或收起单曲音量设置">
-            <span><span id="volumeFoldArrow" style="display: inline-block; width: 14px;">▸</span>单曲音量校准</span>
+          <div class="lrc-label-row" id="toggleVolumePanelBtn" style="cursor: pointer; user-select: none;" title="点击展开或收起手动音量滑块">
+            <span>
+              <span id="volumeFoldArrow" style="display: inline-block; width: 14px;">▸</span>单曲音量校准：<strong id="editVolumeValueText" style="color: var(--text-primary);">100%</strong>
+              <span id="editVolumeSourceTag" class="offset-hint"></span>
+            </span>
+            <button type="button" id="recalcVolumeBtn" class="btn-ghost btn-sm">自动测算</button>
           </div>
           <div id="editVolumeManualPanel" class="offset-control-group hidden" style="padding-left: 14px;">
-            <div class="lrc-label-row">
-              <span>当前音量：<strong id="editVolumeValueText">100%</strong> <span id="editVolumeSourceTag" class="offset-hint"></span></span>
-              <button type="button" id="recalcVolumeBtn" class="btn-ghost btn-sm">自动测算</button>
-            </div>
             <div class="offset-input-row">
               <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="65">偏响 65%</button>
               <button type="button" class="btn-ghost btn-sm vol-preset-btn" data-vol="100">标准 100%</button>

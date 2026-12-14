@@ -1038,8 +1038,8 @@ class App {
               ]
             },
             condition: {
+              initiatorDomains: [chrome.runtime.id],
               requestDomains: [
-                "bilibili.com",
                 "bilivideo.com",
                 "bilivideo.cn",
                 "akamaized.net",
@@ -1547,6 +1547,8 @@ class App {
           <div class="track-title-cell">
             <img class="track-thumb" src="${track.coverUrl}" alt="" />
             <span></span>
+            ${this.buildTrackNoLyricBadgeHtml(track)}
+            ${this.buildTrackVolumeBadgeHtml(track)}
           </div>
         </td>
         <td></td>
@@ -2015,7 +2017,9 @@ class App {
             <div class="track-title-cell">
               <img class="track-thumb" src="${track.coverUrl}" alt="" />
               <span>${this.highlightMatch(track.title, q)}</span>
+              ${this.buildTrackNoLyricBadgeHtml(track)}
               ${plHint}
+              ${this.buildTrackVolumeBadgeHtml(track)}
             </div>
           </td>
           <td>${this.highlightMatch(track.artist, q)}</td>
@@ -2813,11 +2817,49 @@ class App {
     document.getElementById("searchInput").value = "";
   }
 
-  isTrackVolumeCalibrated(track) {
+ isTrackVolumeCalibrated(track) {
     if (!track) return true;
     if (track.volumeCalibrated === true) return true;
     const gain = Number(track.volumeGain);
     return Number.isFinite(gain) && gain !== 100;
+  }
+
+  buildTrackVolumeBadgeHtml(track) {
+    if (!track) return "";
+    if (this.calibratingTrackIds.has(track.id)) {
+      return `<span class="track-vol-badge calibrating" title="正在后台测算响度...">测算中...</span>`;
+    }
+    const isAdjusted =
+      this.isTrackVolumeCalibrated(track) ||
+      track.volumeSource === "auto" ||
+      track.volumeSource === "manual";
+    if (!isAdjusted) {
+      return "";
+    }
+
+    const gain = Math.min(140, Math.max(35, Number(track.volumeGain) || 100));
+    const sourceLabel = this.formatVolumeSourceLabel(
+      track.volumeSource,
+      track.measuredLufs
+    ).replace(/[()]/g, "");
+    const offHint = this.autoVolumeEnabled ? "" : " · 全局均衡已关闭";
+    const tooltip = `均衡音量：${gain}%${sourceLabel ? `（${sourceLabel}）` : ""}${offHint}`;
+    const offClass = this.autoVolumeEnabled ? "" : " is-off";
+
+    return `<span class="track-vol-badge${offClass}" title="${escapeHtml(tooltip)}">${gain}%</span>`;
+  }
+
+  hasTrackLyrics(track) {
+    if (!track || typeof track.lrcText !== "string") return false;
+    const withoutTimeTags = track.lrcText
+      .replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, "")
+      .trim();
+    return withoutTimeTags.length > 0;
+  }
+
+  buildTrackNoLyricBadgeHtml(track) {
+    if (!track || this.hasTrackLyrics(track)) return "";
+    return `<span class="track-nolyric-badge" title="暂无歌词，点击右侧「编辑」或「听写校对」添加">!无词!</span>`;
   }
 
   updateAutoVolumeUI() {
@@ -3013,6 +3055,7 @@ class App {
     const controller = new AbortController();
     this.calibrationAbortController = controller;
     this.calibratingTrackIds.add(track.id);
+    this.renderCurrentPlaylist();
 
     if (this.currentTrack?.id === track.id) {
       this.updateNowPlayingUI(track);
@@ -3052,6 +3095,7 @@ class App {
       if (this.currentTrack?.id === track.id && requestId === this.playRequestId) {
         this.updateNowPlayingUI(this.currentTrack);
       }
+      this.renderCurrentPlaylist();
     }
   }
 
@@ -3735,6 +3779,7 @@ class App {
       if (editLrcEl) editLrcEl.value = lrcText;
     }
 
+    this.renderCurrentPlaylist();
     this.closeLyricSyncModal();
   }
 
@@ -4186,6 +4231,7 @@ class App {
         localStorage.setItem("bilimusic_auto_volume", String(this.autoVolumeEnabled));
         this.updateAutoVolumeUI();
         this.applyEffectiveVolume(true);
+        this.renderCurrentPlaylist();
 
         if (
           this.autoVolumeEnabled &&
@@ -4630,6 +4676,7 @@ class App {
         this.currentTrack.lrcText = lrc;
         await this.db.put("tracks", this.currentTrack);
         this.lyricEngine.parse(lrc, this.currentTrack.lrcOffset || 0);
+        this.renderCurrentPlaylist();
         alert("已成功将 B 站视频字幕转换为同步歌词！");
       } catch (err) {
         alert(err.message);

@@ -2095,3 +2095,185 @@ body.is-resizing-panels * {
     display: none;
   }
 }
+
+/* 1. 限制编辑弹窗最大高度，改为固定头尾、中间可滚动的 Flex 结构 */
+#editModal .modal-card,
+#editModal .modal-content,
+.modal-overlay .modal-card {
+  display: flex;
+  flex-direction: column;
+  max-height: 88vh;
+  overflow: hidden;
+}
+
+/* 2. 让弹窗主体区域出现独立纵向滚动条 */
+#editModal .modal-body,
+.modal-overlay .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px; /* 给滚动条留出呼吸空间，避免贴着输入框 */
+}
+
+/* 3. 锁定歌词输入框的最小高度，防止被上方控件挤压，并允许手动拖拽拉高 */
+#editModal textarea,
+.modal-body textarea {
+  min-height: 180px;
+  flex-shrink: 0;
+  resize: vertical;
+}
+
+/* 4. 细化弹窗滚动条样式（可选，与深色/浅色主题更协调） */
+#editModal .modal-body::-webkit-scrollbar,
+.modal-overlay .modal-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+#editModal .modal-body::-webkit-scrollbar-thumb,
+.modal-overlay .modal-body::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.35);
+  border-radius: 3px;
+}
+
+/* =========================================================
+   编辑弹窗独立滚动条与歌词框保底高度
+   ========================================================= */
+#editModal .modal-card {
+  max-height: 88vh;
+  overflow: hidden;
+}
+
+#editModal .modal-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#editModal textarea {
+  min-height: 170px;
+  flex-shrink: 0;
+  resize: vertical;
+}
+
+/* =========================================================
+   左上角三段式自适应：并列 -> 缩成耳机图标 -> 仅保留 Logo
+   ========================================================= */
+.brand {
+  container-type: inline-size;
+  container-name: brand-bar;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+  flex: 0 0 auto;
+}
+
+.brand-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.brand-dot {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.brand h1 {
+  font-size: 17px;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* 第 1 阶段（空间充足，宽度 > 245px）：Logo 与 "🎧 0.0 小时" 正常并列 */
+#openStatsBtn.stats-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* 第 2 阶段（空间不足，宽度 <= 225px）：优先把统计按钮压缩成单个圆形耳机图标 */
+@container brand-bar (max-width: 225px) {
+  .brand h1 {
+    font-size: 16px;
+  }
+
+  #openStatsBtn.stats-pill {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0;
+    line-height: 1;
+  }
+
+  #openStatsBtn.stats-pill::before {
+    content: "🎧";
+    font-size: 13px;
+  }
+}
+
+/* 第 3 阶段（极窄空间，宽度 <= 160px）：取消耳机图标，只保留 BillowGroove Logo */
+@container brand-bar (max-width: 160px) {
+  #openStatsBtn.stats-pill {
+    display: none;
+  }
+}
+
+/* 禁止高亮歌词 scale(1.03) 放大时撑出横向滚动条 */
+.lyric-container {
+  overflow-x: hidden;
+}
+
+.lyric-line {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+/* =========================================================
+   主列表歌曲标题后的低调灰底音量标签
+   ========================================================= */
+.track-vol-badge {
+  margin-left: auto;
+  min-width: 44px;
+  text-align: center;
+  font-size: 11px;
+  color: #aeb4c0;
+  background: #ffffff33;
+  padding: 1px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.track-vol-badge.calibrating {
+  opacity: 0.8;
+}
+
+.track-vol-badge.is-off {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+/* 主列表歌曲标题后的“无歌词”虚线镂空标签 */
+.track-nolyric-badge {
+  font-size: 11px;
+  color: rgba(0,0,0);
+  background: rgb(179, 187, 202);
+  border: 1px dashed #111215;
+  padding: 0 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  line-height: 1.35;
+  transition: color 0.15s, border-color 0.15s;
+}
